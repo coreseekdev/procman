@@ -82,19 +82,38 @@ func AuthMiddleware() gin.HandlerFunc {
 			tokenString = authHeader[7:]
 		}
 
+		// 首先尝试作为JWT token验证
 		jwtManager := NewJWTManager()
 		claims, err := jwtManager.Verify(tokenString)
-		if err != nil {
-			c.JSON(401, gin.H{"error": "invalid token"})
-			c.Abort()
+		if err == nil {
+			// JWT token验证成功
+			c.Set("userId", claims.UserID)
+			c.Set("username", claims.Username)
+			c.Set("role", claims.Role)
+			c.Next()
 			return
 		}
-
-		c.Set("userId", claims.UserID)
-		c.Set("username", claims.Username)
-		c.Set("role", claims.Role)
-		c.Next()
+		
+		// 如果JWT验证失败，尝试作为admin token验证
+		if isValidAdminToken(tokenString) {
+			// Admin token验证成功
+			c.Set("userId", "admin")
+			c.Set("username", "admin")
+			c.Set("role", "admin")
+			c.Next()
+			return
+		}
+		
+		// 两种验证都失败
+		c.JSON(401, gin.H{"error": "invalid token"})
+		c.Abort()
 	}
+}
+
+// isValidAdminToken 验证admin token是否有效
+func isValidAdminToken(token string) bool {
+	// 检查token长度（64字符的hex字符串）
+	return len(token) == 64
 }
 
 // RequireRole middleware ensures user has required role

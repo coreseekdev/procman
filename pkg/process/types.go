@@ -1,6 +1,8 @@
 package process
 
-import "time"
+import (
+	"time"
+)
 
 // ProcessStatus 进程状态信息
 type ProcessStatus struct {
@@ -15,6 +17,7 @@ type ProcessStatus struct {
 	EndTime        time.Time     `json:"endTime"`
 	Uptime         time.Duration `json:"uptime"`
 	HealthStatus   *HealthStatus `json:"healthStatus,omitempty"`
+	Metrics        *ProcessMetrics `json:"metrics,omitempty"`
 }
 
 // HealthStatus 健康检查状态

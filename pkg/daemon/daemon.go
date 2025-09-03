@@ -1,6 +1,8 @@
 package daemon
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"os/signal"
@@ -31,6 +33,7 @@ type Daemon struct {
 	wsHub         *websocket.Hub
 	logStreamer   *logstream.LogStreamer
 	terminalMgr   *terminal.TerminalManager
+	adminToken    string
 }
 
 func New(pidFile, logFile string, port int, config *config.Config) *Daemon {
@@ -165,6 +168,16 @@ func (d *Daemon) run() error {
 	pid := os.Getpid()
 	if err := os.WriteFile(d.pidFile, []byte(strconv.Itoa(pid)), 0644); err != nil {
 		return fmt.Errorf("failed to write PID file: %w", err)
+	}
+
+	// Generate and save admin token
+	token, err := d.generateAdminToken()
+	if err != nil {
+		return fmt.Errorf("failed to generate admin token: %w", err)
+	}
+	d.adminToken = token
+	if err := d.saveAdminToken(token); err != nil {
+		return fmt.Errorf("failed to save admin token: %w", err)
 	}
 
 	// Redirect output to log file
@@ -315,6 +328,37 @@ func (d *Daemon) stopProcesses() {
 func (d *Daemon) cleanup() {
 	// Remove PID file
 	os.Remove(d.pidFile)
+	
+	// Remove token file
+	if d.adminToken != "" {
+		tokenFile := d.pidFile + ".token"
+		os.Remove(tokenFile)
+	}
+}
+
+// generateAdminToken 生成一个随机的admin token
+func (d *Daemon) generateAdminToken() (string, error) {
+	bytes := make([]byte, 32)
+	if _, err := rand.Read(bytes); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(bytes), nil
+}
+
+// saveAdminToken 保存admin token到文件
+func (d *Daemon) saveAdminToken(token string) error {
+	tokenFile := d.pidFile + ".token"
+	return os.WriteFile(tokenFile, []byte(token), 0600)
+}
+
+// GetAdminToken 获取保存的admin token
+func (d *Daemon) GetAdminToken() (string, error) {
+	tokenFile := d.pidFile + ".token"
+	data, err := os.ReadFile(tokenFile)
+	if err != nil {
+		return "", err
+	}
+	return string(data), nil
 }
 
 func isChild() bool {
