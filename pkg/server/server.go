@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"strconv"
+	"strings"
 
 	"github.com/coreseekdev/procman/pkg/events"
 	"github.com/coreseekdev/procman/pkg/logstream"
@@ -13,7 +14,6 @@ import (
 	"github.com/coreseekdev/procman/pkg/terminal"
 	"github.com/coreseekdev/procman/pkg/websocket"
 	"github.com/gin-gonic/gin"
-	"github.com/gorilla/websocket"
 )
 
 type ServerConfig struct {
@@ -49,8 +49,9 @@ func New(cfg *ServerConfig) *Server {
 }
 
 
-// setupAPIRoutes 设置 API 路由
-func (s *Server) setupAPIRoutes() {
+// setupRoutes 设置所有路由
+func (s *Server) setupRoutes() {
+	// API 路由
 	api := s.engine.Group("/api/v1")
 	{
 		api.GET("/processes", s.handleGetProcesses)
@@ -59,53 +60,36 @@ func (s *Server) setupAPIRoutes() {
 		api.POST("/processes/:id/stop", s.handleStopProcess)
 		api.POST("/processes/:id/restart", s.handleRestartProcess)
 		api.GET("/processes/:id/logs", s.handleGetLogs)
+		
+		// 终端路由
+		if s.config.TerminalMgr != nil {
+			terminalHandler := terminal.NewHTTPHandler(s.config.TerminalMgr, s.config.WebSocketHub)
+			terminalHandler.SetupRoutes(api)
+		}
 	}
 	
-	// 根路由和健康检查
-	s.engine.GET("/", s.handleHello)
+	// WebSocket 路由
+	s.engine.GET("/ws", s.handleWebSocket)
+	
+	// API 路由和健康检查
+	s.engine.GET("/api/hello", s.handleHello)
 	s.engine.GET("/health", s.handleHealth)
 	
-	// 设置终端路由
-	if s.config.TerminalMgr != nil {
-		terminalHandler := terminal.NewHTTPHandler(s.config.TerminalMgr, s.config.WebSocketHub)
-		terminalHandler.SetupRoutes(s.engine.Group("/api/v1"))
-	}
-}
-
-// setupWebSocketRoutes 设置 WebSocket 路由
-func (s *Server) setupWebSocketRoutes() {
-	// WebSocket 端点
-	s.mux.HandleFunc("/ws", func(w http.ResponseWriter, r *http.Request) {
-		websocket.HandleWebSocket(s.config.WebSocketHub, w, r)
-	})
-	
 	// 静态文件服务（用于前端）
-	s.mux.PathPrefix("/").Handler(http.FileServer(http.Dir("./web/dist")))
-}
-
-// createCombinedHandler 创建组合处理器，同时处理 gin 和 mux 路由
-func (s *Server) createCombinedHandler() http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/ws" {
-			// WebSocket 由 mux 处理
-			s.mux.ServeHTTP(w, r)
-		} else if strings.HasPrefix(r.URL.Path, "/api/") {
-			// API 由 gin 处理
-			s.engine.ServeHTTP(w, r)
-		} else {
-			// 其他路由由 gin 处理（包括 / 和 /health）
-			s.engine.ServeHTTP(w, r)
-		}
+	s.engine.Static("/static", "./web/dist/static")
+	s.engine.StaticFile("/", "./web/dist/index.html")
+	s.engine.NoRoute(func(c *gin.Context) {
+		c.File("./web/dist/index.html")
 	})
 }
 
 func (s *Server) Start() error {
 	log.Printf("Starting server on port %d", s.config.Port)
 	
-	// 创建主服务器，使用组合的处理器
+	// 创建主服务器，使用 gin 引擎
 	s.server = &http.Server{
 		Addr:    fmt.Sprintf(":%d", s.config.Port),
-		Handler: s.createCombinedHandler(),
+		Handler: s.engine,
 	}
 	
 	// 启动 WebSocket Hub
@@ -308,4 +292,9 @@ func (s *Server) handleGetLogs(c *gin.Context) {
 		"totalLines": len(logLines),
 		"shownLines": len(strings.Split(recentLogs, "\n")),
 	})
+}
+
+// handleWebSocket 处理 WebSocket 连接
+func (s *Server) handleWebSocket(c *gin.Context) {
+	websocket.HandleWebSocket(s.config.WebSocketHub, c.Writer, c.Request)
 }
