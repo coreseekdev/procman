@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"log"
 	"net/http"
-	"os"
 	"strconv"
 	"strings"
 
@@ -241,88 +240,83 @@ func (s *Server) handleGetLogs(c *gin.Context) {
 		return
 	}
 	
-	// 获取进程状态以找到日志文件路径
-	_, err := s.config.ProcessManager.GetProcessStatus(processID)
+	// 获取进程
+	proc, err := s.config.ProcessManager.GetProcess(processID)
 	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "Process not found"})
 		return
 	}
 	
-	// 如果有日志流服务，使用它获取日志
-	if s.config.LogStreamer != nil {
-		entries, err := s.config.LogStreamer.GetRecentLogs(processID, 50)
-		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("Failed to get logs: %v", err)})
-			return
+	// 解析查询参数
+	var filter process.LogFilter
+	filter.Stream = c.DefaultQuery("stream", "all")
+	filter.ProcessID = processID
+	
+	// 解析 limit
+	if limitStr := c.Query("limit"); limitStr != "" {
+		if limit, err := strconv.Atoi(limitStr); err == nil && limit > 0 {
+			filter.Limit = limit
 		}
-		
-		// 转换为字符串
-		var logLines []string
-		for _, entry := range entries {
-			logLines = append(logLines, entry.Content)
-		}
-		
-		recentLogs := strings.Join(logLines, "\n")
-		
-		c.JSON(http.StatusOK, gin.H{
-			"message":    "Logs retrieved successfully",
-			"process":   processID,
-			"logs":      recentLogs,
-			"totalLines": len(logLines),
-			"entries":   entries,
-		})
-		return
 	}
 	
-	// 构建日志文件路径
-	logPath := fmt.Sprintf("./logs/%s.log", processID)
+	// 解析 since
+	if sinceStr := c.Query("since"); sinceStr != "" {
+		// TODO: 解析时间格式
+	}
 	
-	// 读取日志文件
-	logData, err := os.ReadFile(logPath)
+	// 解析 follow
+	filter.Follow = c.Query("follow") == "true"
+	
+	// 获取日志
+	entries, err := proc.Logger.ReadLogs(filter)
 	if err != nil {
-		if os.IsNotExist(err) {
-			c.JSON(http.StatusOK, gin.H{
-				"message":  "No log file found",
-				"process":  processID,
-				"logs":     "",
-			})
-			return
-		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("Failed to read log file: %v", err)})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("Failed to get logs: %v", err)})
 		return
 	}
 	
-	// 获取查询参数
-	lines := 50 // 默认显示最后50行
-	if l := c.Query("lines"); l != "" {
-		if n, err := strconv.Atoi(l); err == nil && n > 0 {
-			lines = n
+	// 如果是 follow 模式，使用 SSE
+	if filter.Follow {
+		c.Header("Content-Type", "text/event-stream")
+		c.Header("Cache-Control", "no-cache")
+		c.Header("Connection", "keep-alive")
+		
+		// 获取日志流
+		logChan, err := proc.Logger.FollowLogs(filter)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("Failed to follow logs: %v", err)})
+			return
 		}
+		
+		// 发送现有日志
+		for _, entry := range entries {
+			c.SSEvent("log", entry)
+		}
+		
+		// 实时发送新日志
+		go func() {
+			for entry := range logChan {
+				c.SSEvent("log", entry)
+			}
+		}()
+		
+		return
 	}
 	
-	// 分割日志并获取最后N行
-	logLines := strings.Split(string(logData), "\n")
-	if len(logLines) > 0 && logLines[len(logLines)-1] == "" {
-		logLines = logLines[:len(logLines)-1] // 移除最后的空行
+	// 转换为字符串格式
+	var logLines []string
+	for _, entry := range entries {
+		timestamp := entry.Timestamp.Format("2006-01-02 15:04:05.000")
+		logLine := fmt.Sprintf("[%s] %s", timestamp, entry.Message)
+		logLines = append(logLines, logLine)
 	}
 	
-	start := 0
-	if len(logLines) > lines {
-		start = len(logLines) - lines
-	}
-	
-	recentLogs := strings.Join(logLines[start:], "\n")
-	if len(logLines) > lines {
-		recentLogs = fmt.Sprintf("... (showing last %d of %d lines) ...\n%s", 
-			lines, len(logLines), recentLogs)
-	}
+	logContent := strings.Join(logLines, "\n")
 	
 	c.JSON(http.StatusOK, gin.H{
-		"message":    "Logs retrieved successfully",
-		"process":   processID,
-		"logs":      recentLogs,
-		"totalLines": len(logLines),
-		"shownLines": len(strings.Split(recentLogs, "\n")),
+		"message":     "Logs retrieved successfully",
+		"process":    processID,
+		"logs":        logContent,
+		"log_entries": entries,
 	})
 }
 

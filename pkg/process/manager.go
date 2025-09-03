@@ -47,7 +47,7 @@ type Process struct {
 	Cmd         *exec.Cmd         // 命令对象
 	CancelFunc  context.CancelFunc // 取消函数
 	
-	Logs        *ProcessLogger    // 日志记录器
+	Logger      ProcessLogger     // 日志记录器接口
 }
 
 // HealthCheck 健康检查配置
@@ -157,9 +157,10 @@ func (pm *ProcessManager) CreateProcesses() error {
 				}
 			}
 			
-			// 创建日志记录器
-			if err := process.createLogger(); err != nil {
-				return fmt.Errorf("failed to create logger for %s: %w", processID, err)
+			// 创建 JSONL 日志记录器
+			logDir := filepath.Join(pm.workingDir, "logs")
+			if err := process.createJSONLLogger(logDir); err != nil {
+				return fmt.Errorf("failed to create JSONL logger for %s: %w", processID, err)
 			}
 			
 			pm.processes[processID] = process
@@ -232,16 +233,9 @@ func (pm *ProcessManager) StartProcess(processID string) error {
 	process.Cmd.Env = env
 	process.Cmd.Dir = process.WorkingDir
 	
-	// 创建并打开日志文件
-	logFile, err := os.OpenFile(process.Logs.OutputPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
-	if err != nil {
-		return fmt.Errorf("failed to open log file: %w", err)
-	}
-	process.Logs.LogFile = logFile
-	
-	// 设置输出
-	process.Cmd.Stdout = logFile
-	process.Cmd.Stderr = logFile
+	// 设置输出到 JSONL logger
+	process.Cmd.Stdout = process.Logger.StdoutPipe()
+	process.Cmd.Stderr = process.Logger.StderrPipe()
 	
 	// 启动进程
 	process.State = StateStarting
@@ -319,6 +313,19 @@ func (pm *ProcessManager) RestartProcess(processID string) error {
 	}
 	
 	return pm.StartProcess(processID)
+}
+
+// GetProcess 获取进程实例
+func (pm *ProcessManager) GetProcess(processID string) (*Process, error) {
+	pm.mu.RLock()
+	defer pm.mu.RUnlock()
+	
+	process, exists := pm.processes[processID]
+	if !exists {
+		return nil, fmt.Errorf("process %s not found", processID)
+	}
+	
+	return process, nil
 }
 
 // GetProcessStatus 获取进程状态
@@ -411,6 +418,14 @@ func (pm *ProcessManager) monitorProcess(process *Process) {
 	
 	process.State = StateStopped
 	process.EndTime = time.Now()
+	
+	// 关闭日志记录器
+	if process.Logger != nil {
+		if err := process.Logger.Close(); err != nil {
+			pm.emitEvent(EventError, process.ID, StateStopped, 
+				fmt.Sprintf("Failed to close logger: %v", err))
+		}
+	}
 	
 	if err != nil {
 		if exitErr, ok := err.(*exec.ExitError); ok {
@@ -591,22 +606,13 @@ func (pm *ProcessManager) emitEvent(eventType EventType, processID string, state
 	}
 }
 
-// createLogger 创建日志记录器
-func (p *Process) createLogger() error {
-	// 使用配置中的日志目录
-	logDir := filepath.Join(p.WorkingDir, "logs")
-	
-	// 创建日志目录
-	if err := os.MkdirAll(logDir, 0755); err != nil {
-		return fmt.Errorf("failed to create log directory: %w", err)
+// createJSONLLogger 创建 JSONL 日志记录器
+func (p *Process) createJSONLLogger(logDir string) error {
+	logger, err := NewJSONLLogger(p.ID, logDir)
+	if err != nil {
+		return err
 	}
 	
-	// 日志文件路径
-	logPath := filepath.Join(logDir, fmt.Sprintf("%s.log", p.ID))
-	
-	p.Logs = &ProcessLogger{
-		OutputPath: logPath,
-	}
-	
+	p.Logger = logger
 	return nil
 }
