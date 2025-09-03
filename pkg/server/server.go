@@ -25,6 +25,7 @@ type ServerConfig struct {
 	WebSocketHub   *websocket.Hub
 	LogStreamer    *logstream.LogStreamer
 	TerminalMgr    *terminal.TerminalManager
+	AdminToken     string
 }
 
 type Server struct {
@@ -65,7 +66,7 @@ func (s *Server) setupRoutes() {
 	
 	// 受保护的 API 路由
 	api := s.engine.Group("/api/v1")
-	api.Use(auth.AuthMiddleware())
+	api.Use(auth.AuthMiddleware(s.config.AdminToken))
 	{
 		api.GET("/processes", s.handleGetProcesses)
 		api.GET("/processes/:id", s.handleGetProcess)

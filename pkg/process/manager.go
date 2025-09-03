@@ -34,7 +34,6 @@ type Process struct {
 	Command     string            // 执行命令
 	Env         map[string]string // 环境变量
 	WorkingDir  string            // 工作目录
-	Port        int               // 端口号
 	DependsOn   []string          // 依赖的进程
 	HealthCheck *HealthCheck      // 健康检查配置
 	
@@ -49,7 +48,6 @@ type Process struct {
 	CancelFunc  context.CancelFunc // 取消函数
 	
 	Logs        *ProcessLogger    // 日志记录器
-	Metrics     *ProcessMetrics   // 资源使用指标
 }
 
 // HealthCheck 健康检查配置
@@ -77,9 +75,6 @@ type ProcessManager struct {
 	
 	// 事件通道
 	ProcessEvents chan *ProcessEvent
-	
-	// 进程监控
-	monitor *ProcessMonitor
 }
 
 // ProcessEvent 进程事件
@@ -116,7 +111,6 @@ func NewProcessManager(pf *procfile.Procfile, workingDir string) *ProcessManager
 		ctx:           ctx,
 		cancel:        cancel,
 		ProcessEvents: make(chan *ProcessEvent, 100),
-		monitor:       NewProcessMonitor(5 * time.Second), // 每5秒采集一次指标
 	}
 }
 
@@ -145,7 +139,6 @@ func (pm *ProcessManager) CreateProcesses() error {
 				Command:    entry.Command,
 				Env:        entry.Env,
 				WorkingDir: pm.workingDir,
-				Port:       entry.Port,
 				DependsOn:  entry.Depends,
 				State:      StateStopped,
 			}
@@ -233,11 +226,6 @@ func (pm *ProcessManager) StartProcess(processID string) error {
 		env = append(env, fmt.Sprintf("%s=%s", k, v))
 	}
 	
-	// 添加端口环境变量
-	if process.Port > 0 {
-		env = append(env, fmt.Sprintf("PORT=%d", process.Port))
-	}
-	
 	// 创建命令
 	ctx, cancel := context.WithCancel(pm.ctx)
 	process.Cmd = exec.CommandContext(ctx, "sh", "-c", process.Command)
@@ -275,9 +263,6 @@ func (pm *ProcessManager) StartProcess(processID string) error {
 	
 	// 启动监控 goroutine
 	go pm.monitorProcess(process)
-	
-	// 启动进程资源监控
-	go pm.monitor.Start(process)
 	
 	// 启动健康检查
 	if process.HealthCheck != nil {
@@ -359,11 +344,6 @@ func (pm *ProcessManager) GetProcessStatus(processID string) (*ProcessStatus, er
 		Uptime:      time.Since(process.StartTime),
 	}
 	
-	// 添加指标信息
-	if process.Metrics != nil {
-		status.Metrics = process.Metrics
-	}
-	
 	// 添加健康检查状态
 	if process.HealthCheck != nil {
 		status.HealthStatus = &HealthStatus{
@@ -414,11 +394,6 @@ func (pm *ProcessManager) GetAllStatus() map[string]*ProcessStatus {
 			StartTime:   process.StartTime,
 			EndTime:     process.EndTime,
 			Uptime:      time.Since(process.StartTime),
-		}
-		
-		// 添加指标信息
-		if process.Metrics != nil {
-			s.Metrics = process.Metrics
 		}
 		
 		status[id] = s

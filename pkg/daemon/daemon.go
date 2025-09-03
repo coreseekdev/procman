@@ -238,6 +238,7 @@ func (d *Daemon) run() error {
 		WebSocketHub:   d.wsHub,
 		LogStreamer:    d.logStreamer,
 		TerminalMgr:    d.terminalMgr,
+		AdminToken:     d.adminToken,
 	})
 
 	// Setup signal handling

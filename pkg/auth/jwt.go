@@ -68,7 +68,7 @@ func (manager *JWTManager) Verify(accessToken string) (*Claims, error) {
 	return claims, nil
 }
 
-func AuthMiddleware() gin.HandlerFunc {
+func AuthMiddleware(adminToken string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		authHeader := c.GetHeader("Authorization")
 		if authHeader == "" {
@@ -95,7 +95,7 @@ func AuthMiddleware() gin.HandlerFunc {
 		}
 		
 		// 如果JWT验证失败，尝试作为admin token验证
-		if isValidAdminToken(tokenString) {
+		if tokenString == adminToken {
 			// Admin token验证成功
 			c.Set("userId", "admin")
 			c.Set("username", "admin")
@@ -110,11 +110,6 @@ func AuthMiddleware() gin.HandlerFunc {
 	}
 }
 
-// isValidAdminToken 验证admin token是否有效
-func isValidAdminToken(token string) bool {
-	// 检查token长度（64字符的hex字符串）
-	return len(token) == 64
-}
 
 // RequireRole middleware ensures user has required role
 func RequireRole(role string) gin.HandlerFunc {
