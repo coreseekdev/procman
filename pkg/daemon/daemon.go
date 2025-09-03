@@ -10,20 +10,29 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/coreseekdev/procman/pkg/config"
+	"github.com/coreseekdev/procman/pkg/process"
+	"github.com/coreseekdev/procman/pkg/procfile"
 	"github.com/coreseekdev/procman/pkg/server"
 )
 
 type Daemon struct {
-	pidFile string
-	logFile string
-	port    int
+	pidFile       string
+	logFile       string
+	port          int
+	config        *config.Config
+	procManager   *process.ProcessManager
+	procfile      *procfile.Procfile
+	workingDir    string
 }
 
-func New(pidFile, logFile string, port int) *Daemon {
+func New(pidFile, logFile string, port int, config *config.Config) *Daemon {
 	return &Daemon{
-		pidFile: pidFile,
-		logFile: logFile,
-		port:    port,
+		pidFile:    pidFile,
+		logFile:    logFile,
+		port:       port,
+		config:     config,
+		workingDir: ".", // TODO: 从配置获取
 	}
 }
 
@@ -176,9 +185,28 @@ func (d *Daemon) run() error {
 		}
 	}
 
-	// Start HTTP server
+	// Load Procfile
+	if err := d.loadProcfile(); err != nil {
+		return fmt.Errorf("failed to load Procfile: %w", err)
+	}
+
+	// Initialize process manager
+	d.procManager = process.NewProcessManager(d.procfile, d.workingDir)
+
+	// Create processes
+	if err := d.procManager.CreateProcesses(); err != nil {
+		return fmt.Errorf("failed to create processes: %w", err)
+	}
+
+	// Start all processes
+	if err := d.procManager.StartAll(); err != nil {
+		return fmt.Errorf("failed to start processes: %w", err)
+	}
+
+	// Start HTTP server with process manager
 	srv := server.New(&server.ServerConfig{
-		Port: d.port,
+		Port:          d.port,
+		ProcessManager: d.procManager,
 	})
 
 	// Setup signal handling
@@ -189,12 +217,14 @@ func (d *Daemon) run() error {
 	go func() {
 		if err := srv.Start(); err != nil {
 			fmt.Printf("Server error: %v\n", err)
+			d.stopProcesses()
 			d.cleanup()
 			os.Exit(1)
 		}
 	}()
 
 	fmt.Printf("Procman daemon started on port %d\n", d.port)
+	fmt.Printf("Loaded %d processes from Procfile\n", len(d.procfile.GetEntries()))
 
 	// Wait for signal
 	for {
@@ -204,11 +234,50 @@ func (d *Daemon) run() error {
 			if err := srv.Stop(); err != nil {
 				fmt.Printf("Error stopping server: %v\n", err)
 			}
+			d.stopProcesses()
 			d.cleanup()
 			os.Exit(0)
 		default:
 			time.Sleep(1 * time.Second)
 		}
+	}
+}
+
+// loadProcfile 加载 Procfile
+func (d *Daemon) loadProcfile() error {
+	procfilePath := d.config.Procfile.Path
+	if procfilePath == "" {
+		procfilePath = "Procfile"
+	}
+
+	// 尝试查找 Procfile
+	if _, err := os.Stat(procfilePath); os.IsNotExist(err) {
+		// 尝试默认位置
+		if path, err := procfile.FindProcfile(); err == nil {
+			procfilePath = path
+		} else {
+			return fmt.Errorf("no Procfile found")
+		}
+	}
+
+	pf, err := procfile.Parse(procfilePath)
+	if err != nil {
+		return err
+	}
+
+	// 验证 Procfile
+	if err := pf.Validate(); err != nil {
+		return fmt.Errorf("invalid Procfile: %w", err)
+	}
+
+	d.procfile = pf
+	return nil
+}
+
+// stopProcesses 停止所有进程
+func (d *Daemon) stopProcesses() {
+	if d.procManager != nil {
+		// TODO: 实现优雅停止所有进程
 	}
 }
 
