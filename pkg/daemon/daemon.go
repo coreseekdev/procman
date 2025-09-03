@@ -11,9 +11,13 @@ import (
 	"time"
 
 	"github.com/coreseekdev/procman/pkg/config"
+	"github.com/coreseekdev/procman/pkg/events"
+	"github.com/coreseekdev/procman/pkg/logstream"
 	"github.com/coreseekdev/procman/pkg/process"
 	"github.com/coreseekdev/procman/pkg/procfile"
 	"github.com/coreseekdev/procman/pkg/server"
+	"github.com/coreseekdev/procman/pkg/terminal"
+	"github.com/coreseekdev/procman/pkg/websocket"
 )
 
 type Daemon struct {
@@ -24,6 +28,10 @@ type Daemon struct {
 	procManager   *process.ProcessManager
 	procfile      *procfile.Procfile
 	workingDir    string
+	eventBus      *events.EventBus
+	wsHub         *websocket.Hub
+	logStreamer   *logstream.LogStreamer
+	terminalMgr   *terminal.TerminalManager
 }
 
 func New(pidFile, logFile string, port int, config *config.Config) *Daemon {
@@ -190,8 +198,21 @@ func (d *Daemon) run() error {
 		return fmt.Errorf("failed to load Procfile: %w", err)
 	}
 
+	// Initialize event bus
+	d.eventBus = events.NewEventBus()
+	
+	// Initialize WebSocket hub
+	d.wsHub = websocket.NewHub()
+	
 	// Initialize process manager
 	d.procManager = process.NewProcessManager(d.procfile, d.workingDir)
+	
+	// Initialize log streamer
+	logDir := filepath.Join(d.workingDir, "logs")
+	d.logStreamer = logstream.NewLogStreamer(logDir, d.eventBus, d.wsHub)
+	
+	// Initialize terminal manager
+	d.terminalMgr = terminal.NewTerminalManager(d.workingDir, d.eventBus, d.wsHub)
 
 	// Create processes
 	if err := d.procManager.CreateProcesses(); err != nil {
@@ -203,10 +224,14 @@ func (d *Daemon) run() error {
 		return fmt.Errorf("failed to start processes: %w", err)
 	}
 
-	// Start HTTP server with process manager
+	// Start HTTP server with all components
 	srv := server.New(&server.ServerConfig{
-		Port:          d.port,
+		Port:           d.port,
 		ProcessManager: d.procManager,
+		EventBus:       d.eventBus,
+		WebSocketHub:   d.wsHub,
+		LogStreamer:    d.logStreamer,
+		TerminalMgr:    d.terminalMgr,
 	})
 
 	// Setup signal handling
@@ -277,7 +302,18 @@ func (d *Daemon) loadProcfile() error {
 // stopProcesses 停止所有进程
 func (d *Daemon) stopProcesses() {
 	if d.procManager != nil {
-		// TODO: 实现优雅停止所有进程
+		// 停止所有进程
+		statuses := d.procManager.GetAllStatus()
+		for _, status := range statuses {
+			if status.State == "running" {
+				d.procManager.StopProcess(status.ID)
+			}
+		}
+	}
+	
+	// 关闭所有终端会话
+	if d.terminalMgr != nil {
+		d.terminalMgr.CloseAllSessions()
 	}
 }
 

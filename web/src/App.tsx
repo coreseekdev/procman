@@ -1,0 +1,67 @@
+import React, { useEffect, useState } from 'react';
+import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
+import { Layout, message } from 'antd';
+import { AppProvider } from './contexts/AppContext';
+import { WebSocketProvider } from './contexts/WebSocketContext';
+import MainLayout from './components/Layout/MainLayout';
+import Dashboard from './pages/Dashboard';
+import Processes from './pages/Processes';
+import Terminal from './pages/Terminal';
+import Logs from './pages/Logs';
+import Settings from './pages/Settings';
+import Login from './pages/Login';
+import './App.css';
+
+const { Content } = Layout;
+
+const App: React.FC = () => {
+  const [isAuthenticated, setIsAuthenticated] = useState(false);
+
+  useEffect(() => {
+    // Check if user is authenticated
+    const token = localStorage.getItem('auth_token');
+    setIsAuthenticated(!!token);
+  }, []);
+
+  return (
+    <AppProvider>
+      <WebSocketProvider>
+        <Router>
+          <Routes>
+            <Route 
+              path="/login" 
+              element={
+                isAuthenticated ? 
+                <Navigate to="/dashboard" replace /> : 
+                <Login onLogin={() => setIsAuthenticated(true)} />
+              } 
+            />
+            <Route
+              path="/*"
+              element={
+                isAuthenticated ? (
+                  <MainLayout>
+                    <Content style={{ margin: '16px', padding: 24, minHeight: 280 }}>
+                      <Routes>
+                        <Route path="/dashboard" element={<Dashboard />} />
+                        <Route path="/processes" element={<Processes />} />
+                        <Route path="/terminal" element={<Terminal />} />
+                        <Route path="/logs" element={<Logs />} />
+                        <Route path="/settings" element={<Settings />} />
+                        <Route path="/" element={<Navigate to="/dashboard" replace />} />
+                      </Routes>
+                    </Content>
+                  </MainLayout>
+                ) : (
+                  <Navigate to="/login" replace />
+                )
+              }
+            />
+          </Routes>
+        </Router>
+      </WebSocketProvider>
+    </AppProvider>
+  );
+};
+
+export default App;

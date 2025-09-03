@@ -1,0 +1,87 @@
+Procman daemon started on port 8080
+Loaded 5 processes from Procfile
+2025/09/03 13:20:39 Starting server on port 8080
+Procman daemon started on port 8080
+Loaded 5 processes from Procfile
+2025/09/03 13:20:41 Starting server on port 8080
+Server error: listen tcp :8080: bind: address already in use
+Received signal: terminated
+2025/09/03 13:20:46 Stopping server...
+Server error: http: Server closed
+Procman daemon started on port 8080
+Loaded 5 processes from Procfile
+2025/09/03 13:21:32 Starting server on port 8080
+Procman daemon started on port 8080
+Loaded 5 processes from Procfile
+2025/09/03 13:21:34 Starting server on port 8080
+Server error: listen tcp :8080: bind: address already in use
+Received signal: terminated
+2025/09/03 13:21:39 Stopping server...
+Server error: http: Server closed
+Procman daemon started on port 8080
+Loaded 5 processes from Procfile
+2025/09/03 13:24:32 Starting server on port 8080
+Procman daemon started on port 8080
+Loaded 5 processes from Procfile
+2025/09/03 13:24:34 Starting server on port 8080
+Server error: listen tcp :8080: bind: address already in use
+Received signal: terminated
+2025/09/03 13:24:39 Stopping server...
+Server error: http: Server closed
+Procman daemon started on port 8080
+Loaded 5 processes from Procfile
+2025/09/03 13:26:34 Starting server on port 8080
+Procman daemon started on port 8080
+2025/09/03 13:26:37 Starting server on port 8080
+Loaded 5 processes from Procfile
+Server error: listen tcp :8080: bind: address already in use
+Received signal: terminated
+2025/09/03 13:26:41 Stopping server...
+Server error: http: Server closed
+2025/09/03 13:27:24 Failed to start daemon: failed to load Procfile: no Procfile found
+Procman daemon started on port 8080
+Loaded 5 processes from Procfile
+2025/09/03 13:46:39 Starting server on port 8080
+time="2025-09-03T13:46:39+08:00" level=info msg="Log streamer started"
+Received signal: terminated
+2025/09/03 13:46:42 Stopping server...
+Server error: http: Server closed
+Procman daemon started on port 8080
+Loaded 5 processes from Procfile
+2025/09/03 13:47:45 Starting server on port 8080
+time="2025-09-03T13:47:45+08:00" level=info msg="Log streamer started"
+[GIN] 2025/09/03 - 13:47:47 | 200 |      60.142µs |             ::1 | GET      "/health"
+[GIN] 2025/09/03 - 13:47:47 | 200 |      449.45µs |             ::1 | GET      "/api/v1/processes"
+[GIN] 2025/09/03 - 13:47:47 | 200 |     215.169µs |       127.0.0.1 | GET      "/api/v1/processes"
+Procman daemon started on port 8080
+Loaded 5 processes from Procfile
+2025/09/03 13:47:47 Starting server on port 8080
+time="2025-09-03T13:47:47+08:00" level=info msg="Log streamer started"
+Server error: listen tcp :8080: bind: address already in use
+[GIN] 2025/09/03 - 13:47:48 | 200 |      86.015µs |             ::1 | GET      "/api/v1/processes/web"
+[GIN] 2025/09/03 - 13:47:51 | 200 |     948.078µs |       127.0.0.1 | GET      "/api/v1/processes/web/logs"
+[GIN] 2025/09/03 - 13:47:51 | 200 |     619.668µs |             ::1 | GET      "/api/v1/processes/web/logs?lines=10"
+Received signal: terminated
+2025/09/03 13:47:52 Stopping server...
+Server error: http: Server closed
+Procman daemon started on port 8080
+Loaded 5 processes from Procfile
+2025/09/03 13:52:49 Starting server on port 8080
+time="2025-09-03T13:52:49+08:00" level=info msg="Log streamer started"
+[GIN] 2025/09/03 - 13:52:51 | 200 |     138.622µs |             ::1 | GET      "/health"
+[GIN] 2025/09/03 - 13:52:51 | 200 |     262.798µs |             ::1 | GET      "/api/v1/processes"
+[GIN] 2025/09/03 - 13:52:51 | 200 |     157.272µs |       127.0.0.1 | GET      "/api/v1/processes"
+Procman daemon started on port 8080
+Loaded 5 processes from Procfile
+2025/09/03 13:52:51 Starting server on port 8080
+time="2025-09-03T13:52:51+08:00" level=info msg="Log streamer started"
+Server error: listen tcp :8080: bind: address already in use
+time="2025-09-03T13:52:51+08:00" level=info msg="Closed all terminal sessions"
+[GIN] 2025/09/03 - 13:52:52 | 200 |      66.287µs |             ::1 | GET      "/api/v1/processes/web"
+[GIN] 2025/09/03 - 13:52:55 | 200 |     839.493µs |       127.0.0.1 | GET      "/api/v1/processes/web/logs"
+[GIN] 2025/09/03 - 13:52:55 | 200 |     357.957µs |             ::1 | GET      "/api/v1/processes/web/logs?lines=10"
+Received signal: terminated
+2025/09/03 13:52:56 Stopping server...
+Server error: http: Server closed
+time="2025-09-03T13:52:56+08:00" level=info msg="Closed all terminal sessions"
+time="2025-09-03T13:52:56+08:00" level=info msg="Closed all terminal sessions"
