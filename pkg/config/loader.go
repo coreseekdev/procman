@@ -147,6 +147,24 @@ func (l *Loader) validate(cfg *Config) error {
 		return fmt.Errorf("max terminal sessions must be positive")
 	}
 
+	// 展开PID文件路径
+	if cfg.PIDFile != "" {
+		expanded, err := expandPath(cfg.PIDFile)
+		if err != nil {
+			return fmt.Errorf("failed to expand PID file path: %w", err)
+		}
+		cfg.PIDFile = expanded
+	}
+
+	// 展开日志文件路径
+	if cfg.Logging.Output != "" && cfg.Logging.Output != "stdout" && cfg.Logging.Output != "stderr" {
+		expanded, err := expandPath(cfg.Logging.Output)
+		if err != nil {
+			return fmt.Errorf("failed to expand log file path: %w", err)
+		}
+		cfg.Logging.Output = expanded
+	}
+
 	// 验证存储配置
 	if cfg.Storage.DataDir == "" {
 		return fmt.Errorf("data directory cannot be empty")

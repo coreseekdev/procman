@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Layout, Menu, Button, Avatar, Dropdown, Badge } from 'antd';
+import React, { useState, useEffect } from 'react';
+import { Layout, Menu, Button, Avatar, Dropdown, Badge, message } from 'antd';
 import type { MenuProps } from 'antd';
 import { useNavigate, useLocation } from 'react-router-dom';
 import {
@@ -12,8 +12,10 @@ import {
   LogoutOutlined,
   WifiOutlined,
   WifiOutlined as WifiOffOutlined,
+  TeamOutlined,
 } from '@ant-design/icons';
 import { useWebSocket } from '@/contexts/WebSocketContext';
+import { api } from '@/utils/api';
 
 const { Header, Sider, Content } = Layout;
 
@@ -23,9 +25,19 @@ interface MainLayoutProps {
 
 const MainLayout: React.FC<MainLayoutProps> = ({ children }) => {
   const [collapsed, setCollapsed] = useState(false);
+  const [userRole, setUserRole] = useState<string>('');
   const navigate = useNavigate();
   const location = useLocation();
   const { isConnected } = useWebSocket();
+
+  useEffect(() => {
+    // Get user role from localStorage
+    const userStr = localStorage.getItem('user');
+    if (userStr) {
+      const user = JSON.parse(userStr);
+      setUserRole(user.role || '');
+    }
+  }, []);
 
   const menuItems = [
     {
@@ -39,6 +51,11 @@ const MainLayout: React.FC<MainLayoutProps> = ({ children }) => {
       label: 'Processes',
     },
     {
+      key: '/services',
+      icon: <SettingOutlined />,
+      label: 'Service Manager',
+    },
+    {
       key: '/terminal',
       icon: <CodeOutlined />,
       label: 'Terminal',
@@ -48,6 +65,11 @@ const MainLayout: React.FC<MainLayoutProps> = ({ children }) => {
       icon: <FileTextOutlined />,
       label: 'Logs',
     },
+    ...(userRole === 'admin' ? [{
+      key: '/users',
+      icon: <TeamOutlined />,
+      label: 'User Management',
+    }] : []),
     {
       key: '/settings',
       icon: <SettingOutlined />,
@@ -59,9 +81,20 @@ const MainLayout: React.FC<MainLayoutProps> = ({ children }) => {
     navigate(key);
   };
 
-  const handleLogout = () => {
-    localStorage.removeItem('auth_token');
-    navigate('/login');
+  const handleLogout = async () => {
+    try {
+      await api.logout();
+    } catch (error) {
+      // Even if logout API fails, clear local storage and redirect
+      console.error('Logout API call failed:', error);
+    } finally {
+      localStorage.removeItem('auth_token');
+      localStorage.removeItem('user');
+      // Dispatch custom event to notify about auth change
+      window.dispatchEvent(new Event('authChange'));
+      message.success('Logged out successfully');
+      navigate('/login');
+    }
   };
 
   const userMenuItems: MenuProps['items'] = [

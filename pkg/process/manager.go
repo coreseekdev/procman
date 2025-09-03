@@ -3,6 +3,7 @@ package process
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -52,10 +53,16 @@ type Process struct {
 
 // HealthCheck 健康检查配置
 type HealthCheck struct {
-	Path     string        // 检查路径
-	Interval time.Duration // 检查间隔
-	Timeout  time.Duration // 超时时间
-	Retries  int           // 重试次数
+	Path                 string        // 检查路径
+	Port                 int           // 端口
+	Interval             time.Duration // 检查间隔
+	Timeout              time.Duration // 超时时间
+	Retries              int           // 重试次数
+	MaxFailures          int           // 最大失败次数
+	ConsecutiveFailures  int           // 连续失败次数
+	LastCheck            time.Time     // 最后检查时间
+	LastSuccess          time.Time     // 最后成功时间
+	LastFailure          time.Time     // 最后失败时间
 }
 
 // ProcessManager 进程管理器
@@ -84,11 +91,14 @@ type ProcessEvent struct {
 type EventType string
 
 const (
-	EventStarted  EventType = "started"
-	EventStopped  EventType = "stopped"
-	EventFailed   EventType = "failed"
-	EventRestart  EventType = "restart"
-	EventLog      EventType = "log"
+	EventStarted             EventType = "started"
+	EventStopped             EventType = "stopped"
+	EventFailed              EventType = "failed"
+	EventRestart             EventType = "restart"
+	EventLog                 EventType = "log"
+	EventHealthCheckFailed   EventType = "health_check_failed"
+	EventHealthCheckMaxFailures EventType = "health_check_max_failures"
+	EventError               EventType = "error"
 )
 
 // NewProcessManager 创建新的进程管理器
@@ -140,10 +150,12 @@ func (pm *ProcessManager) CreateProcesses() error {
 				interval, _ := time.ParseDuration(entry.Health.Interval)
 				timeout, _ := time.ParseDuration(entry.Health.Timeout)
 				process.HealthCheck = &HealthCheck{
-					Path:     entry.Health.Path,
-					Interval: interval,
-					Timeout:  timeout,
-					Retries:  entry.Health.Retries,
+					Path:        entry.Health.Path,
+					Port:        entry.Port,
+					Interval:    interval,
+					Timeout:     timeout,
+					Retries:     entry.Health.Retries,
+					MaxFailures: 3, // 默认最大失败次数
 				}
 			}
 			
@@ -326,7 +338,7 @@ func (pm *ProcessManager) GetProcessStatus(processID string) (*ProcessStatus, er
 		return nil, fmt.Errorf("process %s not found", processID)
 	}
 	
-	return &ProcessStatus{
+	status := &ProcessStatus{
 		ID:          process.ID,
 		Name:        process.Name,
 		State:       process.State,
@@ -337,7 +349,38 @@ func (pm *ProcessManager) GetProcessStatus(processID string) (*ProcessStatus, er
 		StartTime:   process.StartTime,
 		EndTime:     process.EndTime,
 		Uptime:      time.Since(process.StartTime),
-	}, nil
+	}
+	
+	// 添加健康检查状态
+	if process.HealthCheck != nil {
+		status.HealthStatus = &HealthStatus{
+			Enabled:             true,
+			ConsecutiveFailures: process.HealthCheck.ConsecutiveFailures,
+			Status:              "unknown",
+		}
+		
+		// 格式化时间戳
+		if !process.HealthCheck.LastCheck.IsZero() {
+			status.HealthStatus.LastCheck = process.HealthCheck.LastCheck.Format(time.RFC3339)
+		}
+		if !process.HealthCheck.LastSuccess.IsZero() {
+			status.HealthStatus.LastSuccess = process.HealthCheck.LastSuccess.Format(time.RFC3339)
+		}
+		if !process.HealthCheck.LastFailure.IsZero() {
+			status.HealthStatus.LastFailure = process.HealthCheck.LastFailure.Format(time.RFC3339)
+		}
+		
+		// 根据连续失败次数确定状态
+		if process.HealthCheck.ConsecutiveFailures > 0 {
+			status.HealthStatus.Status = "unhealthy"
+		} else if process.State == StateRunning && !process.HealthCheck.LastSuccess.IsZero() {
+			status.HealthStatus.Status = "healthy"
+		} else if process.State == StateRunning {
+			status.HealthStatus.Status = "unknown"
+		}
+	}
+	
+	return status, nil
 }
 
 // GetAllStatus 获取所有进程状态
@@ -393,6 +436,11 @@ func (pm *ProcessManager) healthCheck(process *Process) {
 	ticker := time.NewTicker(process.HealthCheck.Interval)
 	defer ticker.Stop()
 	
+	// 创建 HTTP 客户端
+	client := &http.Client{
+		Timeout: process.HealthCheck.Timeout,
+	}
+	
 	for {
 		select {
 		case <-pm.ctx.Done():
@@ -402,9 +450,63 @@ func (pm *ProcessManager) healthCheck(process *Process) {
 				continue
 			}
 			
-			// TODO: 实现 HTTP 健康检查
-			// 这里需要发送 HTTP 请求到 health check 路径
+			// 更新最后检查时间
+			process.HealthCheck.LastCheck = time.Now()
+			
+			// 构建 URL
+			url := fmt.Sprintf("http://localhost:%d%s", process.HealthCheck.Port, process.HealthCheck.Path)
+			
+			// 发送 HTTP 请求
+			resp, err := client.Get(url)
+			if err != nil {
+				process.HealthCheck.LastFailure = time.Now()
+				pm.handleHealthCheckFailure(process, fmt.Sprintf("Health check failed: %v", err))
+				continue
+			}
+			resp.Body.Close()
+			
+			// 检查状态码
+			if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+				process.HealthCheck.LastFailure = time.Now()
+				pm.handleHealthCheckFailure(process, fmt.Sprintf("Health check returned status: %d", resp.StatusCode))
+				continue
+			}
+			
+			// 健康检查成功，重置失败计数并更新成功时间
+			process.HealthCheck.ConsecutiveFailures = 0
+			process.HealthCheck.LastSuccess = time.Now()
 		}
+	}
+}
+
+// handleHealthCheckFailure 处理健康检查失败
+func (pm *ProcessManager) handleHealthCheckFailure(process *Process, reason string) {
+	process.HealthCheck.ConsecutiveFailures++
+	
+	// 记录健康检查失败事件
+	pm.emitEvent(EventHealthCheckFailed, process.ID, StateRunning, reason)
+	
+	// 检查是否达到重启阈值
+	if process.HealthCheck.ConsecutiveFailures >= process.HealthCheck.MaxFailures {
+		pm.emitEvent(EventHealthCheckMaxFailures, process.ID, StateRunning, 
+			fmt.Sprintf("Health check failed %d times, restarting process", process.HealthCheck.ConsecutiveFailures))
+		
+		// 重启进程
+		go func() {
+			// 先停止进程
+			if err := pm.StopProcess(process.ID); err != nil {
+				pm.emitEvent(EventError, process.ID, StateRunning, fmt.Sprintf("Failed to stop process: %v", err))
+				return
+			}
+			
+			// 等待一小段时间再启动
+			time.Sleep(1 * time.Second)
+			
+			// 启动进程
+			if err := pm.StartProcess(process.ID); err != nil {
+				pm.emitEvent(EventError, process.ID, StateRunning, fmt.Sprintf("Failed to restart process: %v", err))
+			}
+		}()
 	}
 }
 

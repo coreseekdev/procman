@@ -1,5 +1,5 @@
 import React from 'react';
-import { Card, Form, Input, Button, Switch, Divider } from 'antd';
+import { Card, Form, Input, Button, Switch, Divider, Select } from 'antd';
 import { SaveOutlined } from '@ant-design/icons';
 
 const Settings: React.FC = () => {

@@ -5,7 +5,6 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"syscall"
 	"time"
@@ -148,15 +147,7 @@ func (d *Daemon) fork() error {
 	}
 
 	// Platform-specific attributes
-	if runtime.GOOS == "windows" {
-		// Windows doesn't need special attributes for daemon-like behavior
-		// The parent will just exit
-	} else {
-		// Unix/Linux: create new session
-		attr.Sys = &syscall.SysProcAttr{
-			Setsid: true,
-		}
-	}
+	attr.Sys = createProcessAttributes()
 
 	proc, err := os.StartProcess(execPath, os.Args, attr)
 	if err != nil {
@@ -193,9 +184,10 @@ func (d *Daemon) run() error {
 		}
 	}
 
-	// Load Procfile
+	// Load Procfile (optional)
 	if err := d.loadProcfile(); err != nil {
-		return fmt.Errorf("failed to load Procfile: %w", err)
+		// Log the error but continue - Procfile is optional
+		fmt.Printf("Warning: %v\n", err)
 	}
 
 	// Initialize event bus
@@ -227,6 +219,7 @@ func (d *Daemon) run() error {
 	// Start HTTP server with all components
 	srv := server.New(&server.ServerConfig{
 		Port:           d.port,
+		DataDir:        d.config.Storage.DataDir,
 		ProcessManager: d.procManager,
 		EventBus:       d.eventBus,
 		WebSocketHub:   d.wsHub,
@@ -281,7 +274,9 @@ func (d *Daemon) loadProcfile() error {
 		if path, err := procfile.FindProcfile(); err == nil {
 			procfilePath = path
 		} else {
-			return fmt.Errorf("no Procfile found")
+			// 没有找到 Procfile，创建一个空的
+			d.procfile = procfile.New()
+			return nil
 		}
 	}
 
@@ -326,13 +321,3 @@ func isChild() bool {
 	return os.Getenv("PROCMAN_CHILD") == "1"
 }
 
-// dup2 is a cross-platform implementation of dup2
-func dup2(oldfd, newfd uintptr) error {
-	if runtime.GOOS == "windows" {
-		// Windows: use standard library Dup
-		return syscall.Dup2(int(oldfd), int(newfd))
-	}
-	
-	// Unix systems
-	return syscall.Dup2(int(oldfd), int(newfd))
-}

@@ -4,9 +4,11 @@ import (
 	"encoding/json"
 	"log"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
+	"github.com/coreseekdev/procman/pkg/auth"
 	"github.com/gorilla/websocket"
 )
 
@@ -262,6 +264,29 @@ func generateClientID() string {
 
 // HandleWebSocket 处理 WebSocket 连接
 func HandleWebSocket(hub *Hub, w http.ResponseWriter, r *http.Request) {
+	// 从查询参数中获取 token
+	token := r.URL.Query().Get("token")
+	if token == "" {
+		// 也可以从 Authorization header 获取
+		authHeader := r.Header.Get("Authorization")
+		if authHeader != "" && strings.HasPrefix(authHeader, "Bearer ") {
+			token = authHeader[7:]
+		}
+	}
+
+	// 验证 token
+	if token != "" {
+		jwtManager := auth.NewJWTManager()
+		claims, err := jwtManager.Verify(token)
+		if err != nil {
+			log.Printf("WebSocket authentication failed: %v", err)
+			// 返回 401 并关闭连接
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		log.Printf("WebSocket authenticated user: %s", claims.Username)
+	}
+
 	conn, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {
 		log.Println(err)

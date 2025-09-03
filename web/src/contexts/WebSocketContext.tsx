@@ -41,12 +41,37 @@ export const WebSocketProvider: React.FC<WebSocketProviderProps> = ({ children }
       console.error('WebSocket connection failed permanently');
     };
 
-    // Connect on mount
-    wsClient.connect();
+    // Check for authentication before connecting
+    const token = localStorage.getItem('auth_token');
+    if (token) {
+      wsClient.connect();
+    }
 
     // Cleanup on unmount
     return () => {
       wsClient.disconnect();
+    };
+  }, []);
+
+  // Listen for authentication changes
+  useEffect(() => {
+    const handleStorageChange = () => {
+      const token = localStorage.getItem('auth_token');
+      if (token && !wsClient.connected()) {
+        wsClient.connect();
+      } else if (!token && wsClient.connected()) {
+        wsClient.disconnect();
+      }
+    };
+
+    window.addEventListener('storage', handleStorageChange);
+    
+    // Custom event for when auth changes in the same window
+    window.addEventListener('authChange', handleStorageChange);
+
+    return () => {
+      window.removeEventListener('storage', handleStorageChange);
+      window.removeEventListener('authChange', handleStorageChange);
     };
   }, []);
 

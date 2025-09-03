@@ -6,9 +6,12 @@ import { WebSocketProvider } from './contexts/WebSocketContext';
 import MainLayout from './components/Layout/MainLayout';
 import Dashboard from './pages/Dashboard';
 import Processes from './pages/Processes';
+import ServiceManager from './pages/ServiceManager';
 import Terminal from './pages/Terminal';
+import TerminalTabs from './pages/TerminalTabs';
 import Logs from './pages/Logs';
 import Settings from './pages/Settings';
+import UserManagement from './pages/UserManagement';
 import Login from './pages/Login';
 import './App.css';
 
@@ -45,8 +48,10 @@ const App: React.FC = () => {
                       <Routes>
                         <Route path="/dashboard" element={<Dashboard />} />
                         <Route path="/processes" element={<Processes />} />
-                        <Route path="/terminal" element={<Terminal />} />
+                        <Route path="/services" element={<ServiceManager />} />
+                        <Route path="/terminal" element={<TerminalTabs />} />
                         <Route path="/logs" element={<Logs />} />
+                        <Route path="/users" element={<UserManagement />} />
                         <Route path="/settings" element={<Settings />} />
                         <Route path="/" element={<Navigate to="/dashboard" replace />} />
                       </Routes>

@@ -1,6 +1,27 @@
 import axios, { AxiosInstance, AxiosResponse } from 'axios';
 import { Process, LogEntry, TerminalSession, CreateTerminalRequest, ApiResponse, ProcessListResponse, LogsResponse } from '@/types';
 
+// Authentication types
+export interface LoginRequest {
+  username: string;
+  password: string;
+}
+
+export interface LoginResponse {
+  token: string;
+  user: {
+    id: string;
+    username: string;
+    role: string;
+  };
+}
+
+export interface User {
+  id: string;
+  username: string;
+  role: string;
+}
+
 class ApiClient {
   private client: AxiosInstance;
 
@@ -12,7 +33,7 @@ class ApiClient {
 
     // Request interceptor
     this.client.interceptors.request.use(
-      (config) => {
+      async (config) => {
         // Add auth token if available
         const token = localStorage.getItem('auth_token');
         if (token) {
@@ -25,17 +46,37 @@ class ApiClient {
       }
     );
 
-    // Response interceptor
+    // Response interceptor with token refresh
     this.client.interceptors.response.use(
       (response: AxiosResponse) => {
         return response;
       },
-      (error) => {
-        if (error.response?.status === 401) {
-          // Handle unauthorized
-          localStorage.removeItem('auth_token');
-          window.location.href = '/login';
+      async (error) => {
+        const originalRequest = error.config;
+        
+        // If error is 401 and we haven't tried to refresh the token yet
+        if (error.response?.status === 401 && !originalRequest._retry) {
+          originalRequest._retry = true;
+          
+          try {
+            // Try to refresh the token
+            const { token: newToken } = await this.refreshToken();
+            localStorage.setItem('auth_token', newToken);
+            
+            // Update the authorization header
+            originalRequest.headers.Authorization = `Bearer ${newToken}`;
+            
+            // Retry the original request
+            return this.client(originalRequest);
+          } catch (refreshError) {
+            // If refresh fails, clear token and redirect to login
+            localStorage.removeItem('auth_token');
+            localStorage.removeItem('user');
+            window.location.href = '/login';
+            return Promise.reject(refreshError);
+          }
         }
+        
         return Promise.reject(error);
       }
     );
@@ -102,6 +143,81 @@ class ApiClient {
   async healthCheck(): Promise<{ status: string }> {
     const response = await this.client.get<{ status: string }>('/health');
     return response.data;
+  }
+
+  // Authentication
+  async login(username: string, password: string): Promise<LoginResponse> {
+    // Create a new axios instance without auth interceptor for login
+    const authClient = axios.create({
+      baseURL: '/api/v1',
+      timeout: 10000,
+    });
+    
+    const response = await authClient.post<LoginResponse>('/auth/login', {
+      username,
+      password,
+    });
+    return response.data;
+  }
+
+  async refreshToken(): Promise<{ token: string }> {
+    const token = localStorage.getItem('auth_token');
+    if (!token) {
+      throw new Error('No refresh token available');
+    }
+
+    const response = await this.client.post<{ token: string }>('/auth/refresh', {}, {
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+    });
+    return response.data;
+  }
+
+  async getCurrentUser(): Promise<User> {
+    const response = await this.client.get<User>('/auth/me');
+    return response.data;
+  }
+
+  async logout(): Promise<void> {
+    await this.client.post('/auth/logout');
+  }
+
+  // User management (admin only)
+  async getUsers(): Promise<{ users: User[] }> {
+    const response = await this.client.get<{ users: User[] }>('/admin/users');
+    return response.data;
+  }
+
+  async createUser(userData: {
+    username: string;
+    password: string;
+    email: string;
+    role: string;
+  }): Promise<User> {
+    const response = await this.client.post<User>('/admin/users', userData);
+    return response.data;
+  }
+
+  async updateUser(id: string, userData: {
+    username?: string;
+    email?: string;
+    role?: string;
+    isActive?: boolean;
+  }): Promise<User> {
+    const response = await this.client.put<User>(`/admin/users/${id}`, userData);
+    return response.data;
+  }
+
+  async deleteUser(id: string): Promise<void> {
+    await this.client.delete(`/admin/users/${id}`);
+  }
+
+  async changePassword(id: string, passwordData: {
+    currentPassword: string;
+    newPassword: string;
+  }): Promise<void> {
+    await this.client.post(`/users/${id}/password`, passwordData);
   }
 }
 

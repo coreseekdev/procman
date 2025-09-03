@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Card, Form, Input, Button, message, Checkbox } from 'antd';
 import { UserOutlined, LockOutlined } from '@ant-design/icons';
+import { api } from '@/utils/api';
 
 interface LoginProps {
   onLogin: () => void;
@@ -14,21 +15,20 @@ const Login: React.FC<LoginProps> = ({ onLogin }) => {
     setLoading(true);
     
     try {
-      // TODO: Implement actual authentication
-      // For now, just accept any username/password
-      await new Promise(resolve => setTimeout(resolve, 1000));
+      // Call real authentication API
+      const response = await api.login(values.username, values.password);
       
-      // Store dummy token
-      localStorage.setItem('auth_token', 'dummy_token');
-      localStorage.setItem('user', JSON.stringify({
-        username: values.username,
-        role: 'admin'
-      }));
+      // Store JWT token and user info
+      localStorage.setItem('auth_token', response.token);
+      localStorage.setItem('user', JSON.stringify(response.user));
+      
+      // Dispatch custom event to notify about auth change
+      window.dispatchEvent(new Event('authChange'));
       
       message.success('Login successful');
       onLogin();
-    } catch (error) {
-      message.error('Login failed');
+    } catch (error: any) {
+      message.error(error.response?.data?.error || 'Login failed');
     } finally {
       setLoading(false);
     }
@@ -94,7 +94,7 @@ const Login: React.FC<LoginProps> = ({ onLogin }) => {
         
         <div style={{ textAlign: 'center', marginTop: 16 }}>
           <p style={{ color: '#666', fontSize: '14px' }}>
-            Demo: Use any username/password
+            Demo: Use any username/password combination
           </p>
         </div>
       </Card>

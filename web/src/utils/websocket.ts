@@ -1,79 +1,90 @@
-import { io, Socket } from 'socket.io-client';
 import { WebSocketMessage, TerminalSession } from '@/types';
 
 export class WebSocketClient {
-  private socket: Socket | null = null;
+  private socket: WebSocket | null = null;
   private reconnectAttempts = 0;
   private maxReconnectAttempts = 5;
   private reconnectDelay = 1000;
   private isConnected = false;
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private messageQueue: any[] = [];
 
-  constructor(private url: string = '') {}
+  constructor(private url: string = 'ws://localhost:8080/ws') {}
 
   connect(): void {
-    if (this.socket?.connected) {
+    if (this.socket?.readyState === WebSocket.OPEN) {
       return;
     }
 
-    this.socket = io(this.url, {
-      transports: ['websocket'],
-      upgrade: false,
-      rememberUpgrade: false,
-    });
+    // Get auth token
+    const token = localStorage.getItem('auth_token');
+    const wsUrl = token ? `${this.url}?token=${token}` : this.url;
+    
+    this.socket = new WebSocket(wsUrl);
 
-    this.socket.on('connect', () => {
+    this.socket.onopen = () => {
       console.log('WebSocket connected');
       this.isConnected = true;
       this.reconnectAttempts = 0;
       this.onConnect?.();
-    });
-
-    this.socket.on('disconnect', (reason) => {
-      console.log('WebSocket disconnected:', reason);
-      this.isConnected = false;
-      this.onDisconnect?.(reason);
       
-      if (reason === 'io server disconnect') {
-        // Server initiated disconnect, don't reconnect
-        return;
+      // Send any queued messages
+      this.messageQueue.forEach(message => {
+        this.send(message);
+      });
+      this.messageQueue = [];
+    };
+
+    this.socket.onclose = (event) => {
+      console.log('WebSocket disconnected:', event.code, event.reason);
+      this.isConnected = false;
+      this.onDisconnect?.(event.reason);
+      
+      // Don't reconnect on clean close or authentication failure
+      if (event.code !== 1000 && event.code !== 1008) {
+        this.attemptReconnect();
       }
-      
-      this.attemptReconnect();
-    });
+    };
 
-    this.socket.on('connect_error', (error) => {
-      console.error('WebSocket connection error:', error);
+    this.socket.onerror = (error) => {
+      console.error('WebSocket error:', error);
       this.isConnected = false;
-      this.onError?.(error);
-      this.attemptReconnect();
-    });
+      this.onError?.(new Error('WebSocket error'));
+    };
 
-    // Default message handlers
-    this.socket.on('message', (message: WebSocketMessage) => {
-      this.onMessage?.(message);
-    });
-
-    // Process update handler
-    this.socket.on('process_update', (data: any) => {
-      this.onProcessUpdate?.(data);
-    });
-
-    // Log entry handler
-    this.socket.on('log_entry', (data: any) => {
-      this.onLogEntry?.(data);
-    });
-
-    // Terminal handler
-    this.socket.on('terminal', (data: any) => {
-      this.onTerminal?.(data);
-    });
+    this.socket.onmessage = (event) => {
+      try {
+        const message: WebSocketMessage = JSON.parse(event.data);
+        
+        // Route message based on type
+        switch (message.type) {
+          case 'process_update':
+            this.onProcessUpdate?.(message.data);
+            break;
+          case 'log_entry':
+            this.onLogEntry?.(message.data);
+            break;
+          case 'terminal':
+            this.onTerminal?.(message.data);
+            break;
+          default:
+            this.onMessage?.(message);
+        }
+      } catch (error) {
+        console.error('Failed to parse WebSocket message:', error);
+      }
+    };
   }
 
   disconnect(): void {
     if (this.socket) {
-      this.socket.disconnect();
+      this.socket.close(1000, 'Client disconnect');
       this.socket = null;
       this.isConnected = false;
+      if (this.reconnectTimer) {
+        clearTimeout(this.reconnectTimer);
+        this.reconnectTimer = null;
+      }
     }
   }
 
@@ -87,28 +98,34 @@ export class WebSocketClient {
     this.reconnectAttempts++;
     console.log(`Attempting to reconnect... (${this.reconnectAttempts}/${this.maxReconnectAttempts})`);
 
-    setTimeout(() => {
+    this.reconnectTimer = setTimeout(() => {
       this.connect();
     }, this.reconnectDelay * Math.pow(2, this.reconnectAttempts - 1));
   }
 
+  // Send a message
+  send(message: any): void {
+    if (this.socket?.readyState === WebSocket.OPEN) {
+      this.socket.send(JSON.stringify(message));
+    } else {
+      // Queue message if not connected
+      this.messageQueue.push(message);
+    }
+  }
+
   // Subscription methods
   subscribe(topic: string): void {
-    if (this.socket?.connected) {
-      this.socket.emit('subscribe', { topic });
-    }
+    this.send({
+      type: 'subscribe',
+      data: { topic }
+    });
   }
 
   unsubscribe(topic: string): void {
-    if (this.socket?.connected) {
-      this.socket.emit('unsubscribe', { topic });
-    }
-  }
-
-  send(message: any): void {
-    if (this.socket?.connected) {
-      this.socket.emit('message', message);
-    }
+    this.send({
+      type: 'unsubscribe',
+      data: { topic }
+    });
   }
 
   // Terminal subscriptions
@@ -130,23 +147,25 @@ export class WebSocketClient {
 
   // Send terminal input
   sendTerminalInput(sessionId: string, data: string): void {
-    if (this.socket?.connected) {
-      this.socket.emit('terminal_input', {
+    this.send({
+      type: 'terminal_input',
+      data: {
         session_id: sessionId,
-        data,
-      });
-    }
+        data: data,
+      }
+    });
   }
 
   // Send terminal resize
   resizeTerminal(sessionId: string, rows: number, cols: number): void {
-    if (this.socket?.connected) {
-      this.socket.emit('terminal_resize', {
+    this.send({
+      type: 'terminal_resize',
+      data: {
         session_id: sessionId,
-        rows,
-        cols,
-      });
-    }
+        rows: rows,
+        cols: cols,
+      }
+    });
   }
 
   // Connection status

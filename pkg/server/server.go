@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/coreseekdev/procman/pkg/auth"
 	"github.com/coreseekdev/procman/pkg/events"
 	"github.com/coreseekdev/procman/pkg/logstream"
 	"github.com/coreseekdev/procman/pkg/process"
@@ -18,6 +19,7 @@ import (
 
 type ServerConfig struct {
 	Port           int
+	DataDir        string
 	ProcessManager *process.ProcessManager
 	EventBus       *events.EventBus
 	WebSocketHub   *websocket.Hub
@@ -51,8 +53,19 @@ func New(cfg *ServerConfig) *Server {
 
 // setupRoutes 设置所有路由
 func (s *Server) setupRoutes() {
-	// API 路由
+	// 创建认证处理器
+	authHandler := auth.NewAuthHandler(auth.NewAuthConfig(s.config.DataDir))
+	
+	// 认证路由（公开）
+	authGroup := s.engine.Group("/api/v1/auth")
+	{
+		authGroup.POST("/login", authHandler.Login)
+		authGroup.POST("/refresh", authHandler.Refresh)
+	}
+	
+	// 受保护的 API 路由
 	api := s.engine.Group("/api/v1")
+	api.Use(auth.AuthMiddleware())
 	{
 		api.GET("/processes", s.handleGetProcesses)
 		api.GET("/processes/:id", s.handleGetProcess)
@@ -60,6 +73,24 @@ func (s *Server) setupRoutes() {
 		api.POST("/processes/:id/stop", s.handleStopProcess)
 		api.POST("/processes/:id/restart", s.handleRestartProcess)
 		api.GET("/processes/:id/logs", s.handleGetLogs)
+		
+		// 用户信息路由
+		api.GET("/auth/me", authHandler.Me)
+		api.POST("/auth/logout", authHandler.Logout)
+		
+		// 用户管理路由（仅管理员可访问）
+		admin := api.Group("/admin")
+		admin.Use(auth.RequireRole("admin"))
+		{
+			admin.GET("/users", authHandler.GetUsers)
+			admin.POST("/users", authHandler.CreateUser)
+			admin.GET("/users/:id", authHandler.GetUser)
+			admin.PUT("/users/:id", authHandler.UpdateUser)
+			admin.DELETE("/users/:id", authHandler.DeleteUser)
+		}
+		
+		// 用户密码修改（用户可修改自己的密码）
+		api.POST("/users/:id/password", authHandler.ChangePassword)
 		
 		// 终端路由
 		if s.config.TerminalMgr != nil {
