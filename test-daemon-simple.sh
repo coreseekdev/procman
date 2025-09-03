@@ -38,7 +38,7 @@ PROC_PID=$!
 sleep 2
 
 # 测试 HTTP 端点
-if curl -s "http://localhost:$TEST_PORT/" | grep -q "Hello World"; then
+if curl -s "http://localhost:$TEST_PORT/api/hello" | grep -q "Hello World"; then
     echo "✅ Root endpoint works"
 else
     echo "❌ Root endpoint failed"

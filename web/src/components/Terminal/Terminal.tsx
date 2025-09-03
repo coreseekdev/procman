@@ -1,5 +1,5 @@
-import React, { useEffect, useRef, useState, forwardRef, useImperativeHandle } from 'react';
-import { Card, message } from 'antd';
+import { useEffect, useRef, useState, forwardRef, useImperativeHandle } from 'react';
+import { message } from 'antd';
 import { useWebSocket } from '@/contexts/WebSocketContext';
 
 interface TerminalComponentProps {
@@ -9,10 +9,10 @@ interface TerminalComponentProps {
 
 const TerminalComponent = forwardRef<any, TerminalComponentProps>(({ sessionId, processId }, ref) => {
   const terminalRef = useRef<HTMLDivElement>(null);
+  const [terminal, setTerminal] = useState<any>(null);
   const [fitAddon, setFitAddon] = useState<any>(null);
-  const [webLinksAddon, setWebLinksAddon] = useState<any>(null);
-  const [isInitialized, setIsInitialized] = useState(false);
-  const { isConnected, subscribe, unsubscribe } = useWebSocket();
+    const [isInitialized, setIsInitialized] = useState(false);
+  const { isConnected, subscribe, unsubscribe, send } = useWebSocket();
 
   // Initialize terminal
   useEffect(() => {
@@ -21,9 +21,9 @@ const TerminalComponent = forwardRef<any, TerminalComponentProps>(({ sessionId, 
     const initializeTerminal = async () => {
       try {
         // Dynamically import xterm to avoid SSR issues
-        const { Terminal } = await import('xterm');
-        const { FitAddon } = await import('xterm-addon-fit');
-        const { WebLinksAddon } = await import('xterm-addon-web-links');
+        const { Terminal } = await import('@xterm/xterm');
+        const { FitAddon } = await import('@xterm/addon-fit');
+        const { WebLinksAddon } = await import('@xterm/addon-web-links');
         
         const term = new Terminal({
           cursorBlink: true,
@@ -38,13 +38,15 @@ const TerminalComponent = forwardRef<any, TerminalComponentProps>(({ sessionId, 
         const fit = new FitAddon();
         const webLinks = new WebLinksAddon();
         
+        setTerminal(term);
         setFitAddon(fit);
-        setWebLinksAddon(webLinks);
         
         term.loadAddon(fit);
         term.loadAddon(webLinks);
         
+        if (terminalRef.current) {
         term.open(terminalRef.current);
+      }
         fit.fit();
         
         // Handle resize
@@ -82,44 +84,75 @@ const TerminalComponent = forwardRef<any, TerminalComponentProps>(({ sessionId, 
   useEffect(() => {
     if (!isInitialized || !isConnected) return;
     
-    const topic = `terminal:${sessionId}`;
-    subscribe(topic);
+    subscribe(`terminal:${sessionId}`);
     
     return () => {
-      unsubscribe(topic);
+      unsubscribe(`terminal:${sessionId}`);
     };
   }, [isInitialized, isConnected, sessionId, subscribe, unsubscribe]);
 
   // Handle terminal data from WebSocket
   useEffect(() => {
+    if (!isInitialized || !isConnected || !terminal) return;
+    
     const handleMessage = (data: any) => {
       if (data.session_id === sessionId && data.type === 'output') {
         // Write data to terminal
-        // This will be implemented when we connect the terminal to WebSocket
+        terminal.write(data.data);
       }
     };
     
     // Set up WebSocket message handler
-    // This will be implemented in the next step
+    subscribe(`terminal:${sessionId}`);
     
     return () => {
-      // Cleanup
+      unsubscribe(`terminal:${sessionId}`);
     };
-  }, [sessionId, isInitialized]);
+  }, [sessionId, isInitialized, isConnected, terminal, subscribe, unsubscribe]);
+
+  // Handle terminal input
+  useEffect(() => {
+    if (!isInitialized || !isConnected || !terminal) return;
+    
+    const handleData = (data: string) => {
+      // Send terminal input to server
+      send({
+        type: 'terminal_input',
+        session_id: sessionId,
+        data: data,
+      });
+    };
+    
+    terminal.onData(handleData);
+    
+    return () => {
+      terminal.offData(handleData);
+    };
+  }, [isInitialized, isConnected, terminal, sessionId, send]);
 
   // Expose terminal methods to parent
   useImperativeHandle(ref, () => ({
     write: (data: string) => {
-      // Write data to terminal
+      if (terminal) {
+        terminal.write(data);
+      }
     },
     resize: (rows: number, cols: number) => {
-      // Resize terminal
       if (fitAddon) {
         fitAddon.fit();
+        // Notify server of resize
+        send({
+          type: 'terminal_resize',
+          session_id: sessionId,
+          rows: rows,
+          cols: cols,
+        });
       }
     },
     focus: () => {
-      // Focus terminal
+      if (terminal) {
+        terminal.focus();
+      }
     },
   }));
 

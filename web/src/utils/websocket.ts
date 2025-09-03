@@ -105,6 +105,12 @@ export class WebSocketClient {
     }
   }
 
+  send(message: any): void {
+    if (this.socket?.connected) {
+      this.socket.emit('message', message);
+    }
+  }
+
   // Terminal subscriptions
   subscribeToTerminal(sessionId: string): void {
     this.subscribe(`terminal:${sessionId}`);

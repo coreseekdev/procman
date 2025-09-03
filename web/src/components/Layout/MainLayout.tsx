@@ -1,10 +1,11 @@
 import React, { useState } from 'react';
 import { Layout, Menu, Button, Avatar, Dropdown, Badge } from 'antd';
+import type { MenuProps } from 'antd';
 import { useNavigate, useLocation } from 'react-router-dom';
 import {
   DashboardOutlined,
   AppstoreOutlined,
-  TerminalOutlined,
+  CodeOutlined,
   FileTextOutlined,
   SettingOutlined,
   UserOutlined,
@@ -39,7 +40,7 @@ const MainLayout: React.FC<MainLayoutProps> = ({ children }) => {
     },
     {
       key: '/terminal',
-      icon: <TerminalOutlined />,
+      icon: <CodeOutlined />,
       label: 'Terminal',
     },
     {
@@ -63,7 +64,7 @@ const MainLayout: React.FC<MainLayoutProps> = ({ children }) => {
     navigate('/login');
   };
 
-  const userMenuItems = [
+  const userMenuItems: MenuProps['items'] = [
     {
       key: 'profile',
       icon: <UserOutlined />,

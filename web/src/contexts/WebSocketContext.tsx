@@ -9,6 +9,7 @@ interface WebSocketContextType {
   disconnect: () => void;
   subscribe: (topic: string) => void;
   unsubscribe: (topic: string) => void;
+  send: (message: any) => void;
   onMessage: (callback: (message: WebSocketMessage) => void) => () => void;
   onProcessUpdate: (callback: (data: any) => void) => () => void;
   onLogEntry: (callback: (data: any) => void) => () => void;
@@ -65,6 +66,10 @@ export const WebSocketProvider: React.FC<WebSocketProviderProps> = ({ children }
     wsClient.unsubscribe(topic);
   };
 
+  const send = (message: any) => {
+    wsClient.send(message);
+  };
+
   const onMessage = (callback: (message: WebSocketMessage) => void) => {
     wsClient.onMessage = callback;
     return () => {
@@ -101,6 +106,7 @@ export const WebSocketProvider: React.FC<WebSocketProviderProps> = ({ children }
         disconnect,
         subscribe,
         unsubscribe,
+        send,
         onMessage,
         onProcessUpdate,
         onLogEntry,
