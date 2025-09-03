@@ -148,15 +148,51 @@ func (jl *JSONLLogger) FollowLogs(filter LogFilter) (<-chan *LogEntry, error) {
 	go func() {
 		defer close(ch)
 
-		// For now, just read existing entries
-		// TODO: Implement real-time following using inotify
+		// Read existing entries first
 		entries, err := jl.ReadLogs(filter)
 		if err != nil {
 			return
 		}
 
+		// Send existing entries
 		for _, entry := range entries {
 			ch <- entry
+		}
+
+		// Get the current position for following new logs
+		var lastPos map[string]int64
+		if filter.Stream == "all" || filter.Stream == "stdout" {
+			stdoutPath := filepath.Join(jl.logDir, fmt.Sprintf("%s.stdout.jsonl", jl.processID))
+			if pos, err := jl.getFileSize(stdoutPath); err == nil {
+				if lastPos == nil {
+					lastPos = make(map[string]int64)
+				}
+				lastPos["stdout"] = pos
+			}
+		}
+		if filter.Stream == "all" || filter.Stream == "stderr" {
+			stderrPath := filepath.Join(jl.logDir, fmt.Sprintf("%s.stderr.jsonl", jl.processID))
+			if pos, err := jl.getFileSize(stderrPath); err == nil {
+				if lastPos == nil {
+					lastPos = make(map[string]int64)
+				}
+				lastPos["stderr"] = pos
+			}
+		}
+
+		// Poll for new entries
+		ticker := time.NewTicker(500 * time.Millisecond)
+		defer ticker.Stop()
+
+		for {
+			select {
+			case <-ticker.C:
+				// Check for new entries in both streams
+				newEntries := jl.getNewEntries(lastPos, filter)
+				for _, entry := range newEntries {
+					ch <- entry
+				}
+			}
 		}
 	}()
 
@@ -231,6 +267,83 @@ func (jl *JSONLLogger) readLogStream(filePath string, filter LogFilter) ([]*LogE
 	}
 
 	return entries, nil
+}
+
+// getFileSize gets the current size of a file
+func (jl *JSONLLogger) getFileSize(filePath string) (int64, error) {
+	file, err := os.Open(filePath)
+	if err != nil {
+		return 0, err
+	}
+	defer file.Close()
+
+	info, err := file.Stat()
+	if err != nil {
+		return 0, err
+	}
+
+	return info.Size(), nil
+}
+
+// getNewEntries reads new entries from log files since the last position
+func (jl *JSONLLogger) getNewEntries(lastPos map[string]int64, filter LogFilter) []*LogEntry {
+	var newEntries []*LogEntry
+
+	// Check stdout
+	if filter.Stream == "all" || filter.Stream == "stdout" {
+		stdoutPath := filepath.Join(jl.logDir, fmt.Sprintf("%s.stdout.jsonl", jl.processID))
+		if entries, newPos, err := jl.readNewEntriesFromStream(stdoutPath, lastPos["stdout"]); err == nil {
+			newEntries = append(newEntries, entries...)
+			lastPos["stdout"] = newPos
+		}
+	}
+
+	// Check stderr
+	if filter.Stream == "all" || filter.Stream == "stderr" {
+		stderrPath := filepath.Join(jl.logDir, fmt.Sprintf("%s.stderr.jsonl", jl.processID))
+		if entries, newPos, err := jl.readNewEntriesFromStream(stderrPath, lastPos["stderr"]); err == nil {
+			newEntries = append(newEntries, entries...)
+			lastPos["stderr"] = newPos
+		}
+	}
+
+	// Sort by timestamp
+	jl.sortEntries(newEntries)
+
+	return newEntries
+}
+
+// readNewEntriesFromStream reads new entries from a stream file since the last position
+func (jl *JSONLLogger) readNewEntriesFromStream(filePath string, lastPos int64) ([]*LogEntry, int64, error) {
+	file, err := os.Open(filePath)
+	if err != nil {
+		return nil, lastPos, err
+	}
+	defer file.Close()
+
+	// Seek to the last position
+	if _, err := file.Seek(lastPos, io.SeekStart); err != nil {
+		return nil, lastPos, err
+	}
+
+	var entries []*LogEntry
+	scanner := bufio.NewScanner(file)
+
+	for scanner.Scan() {
+		entry := &LogEntry{}
+		if err := json.Unmarshal(scanner.Bytes(), entry); err != nil {
+			continue // Skip malformed entries
+		}
+		entries = append(entries, entry)
+	}
+
+	// Get current position
+	currentPos, err := file.Seek(0, io.SeekCurrent)
+	if err != nil {
+		return entries, lastPos, err
+	}
+
+	return entries, currentPos, nil
 }
 
 // sortEntries sorts log entries by timestamp

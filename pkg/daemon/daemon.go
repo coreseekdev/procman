@@ -224,10 +224,10 @@ func (d *Daemon) run() error {
 		return fmt.Errorf("failed to create processes: %w", err)
 	}
 
-	// Start all processes
-	if err := d.procManager.StartAll(); err != nil {
-		return fmt.Errorf("failed to start processes: %w", err)
-	}
+	// Note: Processes are not started by default - use 'procman up' to start them
+	// if err := d.procManager.StartAll(); err != nil {
+	//     return fmt.Errorf("failed to start processes: %w", err)
+	// }
 
 	// Start HTTP server with all components
 	srv := server.New(&server.ServerConfig{
@@ -256,7 +256,9 @@ func (d *Daemon) run() error {
 	}()
 
 	fmt.Printf("Procman daemon started on port %d\n", d.port)
-	fmt.Printf("Loaded %d processes from Procfile\n", len(d.procfile.GetEntries()))
+	if len(d.procfile.GetEntries()) > 0 {
+		fmt.Printf("Loaded %d processes from Procfile (use 'procman up' to start them)\n", len(d.procfile.GetEntries()))
+	}
 
 	// Wait for signal
 	for {

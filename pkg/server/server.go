@@ -2,6 +2,7 @@ package server
 
 import (
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"strconv"
@@ -292,12 +293,19 @@ func (s *Server) handleGetLogs(c *gin.Context) {
 			c.SSEvent("log", entry)
 		}
 		
-		// 实时发送新日志
-		go func() {
-			for entry := range logChan {
+		// 实时发送新日志并保持连接打开
+		c.Stream(func(w io.Writer) bool {
+			select {
+			case entry, ok := <-logChan:
+				if !ok {
+					return false
+				}
 				c.SSEvent("log", entry)
+				return true
+			case <-c.Request.Context().Done():
+				return false
 			}
-		}()
+		})
 		
 		return
 	}

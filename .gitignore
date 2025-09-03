@@ -4,9 +4,9 @@
 *.dll
 *.so
 *.dylib
-procman
 procman.exe
 procman-*
+build/
 
 # Test binary, built with `go test -c`
 *.test

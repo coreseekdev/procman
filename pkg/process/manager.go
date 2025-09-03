@@ -201,6 +201,11 @@ func (pm *ProcessManager) StartProcess(processID string) error {
 		return fmt.Errorf("process %s not found", processID)
 	}
 	
+	// 如果进程正在停止，等待它完全停止
+	if process.State == StateStopping {
+		return fmt.Errorf("process %s is currently stopping, please wait", processID)
+	}
+	
 	if process.State != StateStopped {
 		return fmt.Errorf("process %s is not stopped (current state: %s)", 
 			processID, process.State)
@@ -290,6 +295,54 @@ func (pm *ProcessManager) StopProcess(processID string) error {
 			return fmt.Errorf("failed to kill process: %w", err)
 		}
 	}
+	
+	// 等待进程完全停止，带超时检查
+	go func() {
+		// 定期检查进程是否已经退出
+		checkInterval := time.NewTicker(1 * time.Second)
+		timeout := time.After(10 * time.Second) // 10秒超时
+		
+		defer checkInterval.Stop()
+		
+		for {
+			select {
+			case <-checkInterval.C:
+				// 检查进程是否已经退出
+				if process.Cmd.Process == nil {
+					return
+				}
+				
+				// 发送信号 0 检查进程是否存在
+				if err := process.Cmd.Process.Signal(syscall.Signal(0)); err != nil {
+					// 进程已经退出
+					pm.mu.Lock()
+					if process.State == StateStopping {
+						process.State = StateStopped
+						process.EndTime = time.Now()
+						pm.emitEvent(EventStopped, processID, StateStopped, "Process stopped")
+					}
+					pm.mu.Unlock()
+					return
+				}
+				
+			case <-timeout:
+				// 超时后强制杀死进程
+				pm.mu.Lock()
+				if process.State == StateStopping && process.Cmd.Process != nil {
+					if err := process.Cmd.Process.Kill(); err == nil {
+						process.State = StateStopped
+						process.EndTime = time.Now()
+						pm.emitEvent(EventStopped, processID, StateStopped, "Process forcefully killed")
+					}
+				}
+				pm.mu.Unlock()
+				return
+				
+			case <-pm.ctx.Done():
+				return
+			}
+		}
+	}()
 	
 	return nil
 }
