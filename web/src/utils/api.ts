@@ -149,7 +149,7 @@ class ApiClient {
   async login(username: string, password: string): Promise<LoginResponse> {
     // Create a new axios instance without auth interceptor for login
     const authClient = axios.create({
-      baseURL: '/api/v1',
+      baseURL: '/',
       timeout: 10000,
     });
     
@@ -166,7 +166,13 @@ class ApiClient {
       throw new Error('No refresh token available');
     }
 
-    const response = await this.client.post<{ token: string }>('/auth/refresh', {}, {
+    // Create a new axios instance without auth interceptor for refresh
+    const authClient = axios.create({
+      baseURL: '/',
+      timeout: 10000,
+    });
+
+    const response = await authClient.post<{ token: string }>('/auth/refresh', {}, {
       headers: {
         Authorization: `Bearer ${token}`,
       },

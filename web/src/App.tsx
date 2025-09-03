@@ -23,7 +23,25 @@ const App: React.FC = () => {
   useEffect(() => {
     // Check if user is authenticated
     const token = localStorage.getItem('auth_token');
-    setIsAuthenticated(!!token);
+    
+    // For development: if no token exists, try to auto-login with default credentials
+    if (!token) {
+      const autoLogin = async () => {
+        try {
+          const { api } = await import('./utils/api');
+          const response = await api.login('admin', 'password');
+          localStorage.setItem('auth_token', response.token);
+          localStorage.setItem('user', JSON.stringify(response.user));
+          setIsAuthenticated(true);
+        } catch (error) {
+          console.log('Auto-login failed, showing login page');
+          setIsAuthenticated(false);
+        }
+      };
+      autoLogin();
+    } else {
+      setIsAuthenticated(true);
+    }
   }, []);
 
   return (

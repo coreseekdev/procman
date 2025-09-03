@@ -57,12 +57,14 @@ func (s *Server) setupRoutes() {
 	// 创建认证处理器
 	authHandler := auth.NewAuthHandler(auth.NewAuthConfig(s.config.DataDir))
 	
-	// 认证路由（公开）
-	authGroup := s.engine.Group("/api/v1/auth")
-	{
-		authGroup.POST("/login", authHandler.Login)
-		authGroup.POST("/refresh", authHandler.Refresh)
-	}
+	// 静态文件服务（用于前端）- 放在最前面，无需认证
+	s.engine.Static("/assets", "./web/dist/assets")
+	s.engine.StaticFile("/manifest.json", "./web/dist/manifest.json")
+	s.engine.StaticFile("/", "./web/dist/index.html")
+	
+	// 认证路由（公开）- 使用完全不同的路径避免中间件冲突
+	s.engine.POST("/auth/login", authHandler.Login)
+	s.engine.POST("/auth/refresh", authHandler.Refresh)
 	
 	// 受保护的 API 路由
 	api := s.engine.Group("/api/v1")
@@ -107,10 +109,20 @@ func (s *Server) setupRoutes() {
 	s.engine.GET("/api/hello", s.handleHello)
 	s.engine.GET("/health", s.handleHealth)
 	
-	// 静态文件服务（用于前端）
-	s.engine.Static("/static", "./web/dist/static")
-	s.engine.StaticFile("/", "./web/dist/index.html")
+	// 只对非API路径返回HTML，避免影响JavaScript模块
 	s.engine.NoRoute(func(c *gin.Context) {
+		path := c.Request.URL.Path
+		// 如果是API路径或静态资源，返回404
+		if strings.HasPrefix(path, "/api/") || 
+		   strings.HasPrefix(path, "/assets/") || 
+		   strings.HasPrefix(path, "/ws") ||
+		   strings.Contains(path, ".js") ||
+		   strings.Contains(path, ".css") ||
+		   strings.Contains(path, ".map") {
+			c.Status(http.StatusNotFound)
+			return
+		}
+		// 其他路径返回index.html用于SPA路由
 		c.File("./web/dist/index.html")
 	})
 }

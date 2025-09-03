@@ -79,6 +79,9 @@ func (l *Loader) loadFromFile(cfg *Config, configFile string) error {
 		return fmt.Errorf("unsupported config file format: %s", filepath.Ext(configFile))
 	}
 
+	// 展开配置文件中的路径
+	l.expandConfigPaths(cfg)
+
 	return nil
 }
 
@@ -97,17 +100,29 @@ func (l *Loader) loadFromEnv(cfg *Config) {
 		cfg.Logging.Level = logLevel
 	}
 	if logFile := os.Getenv("PROCMAN_LOG_FILE"); logFile != "" {
-		cfg.Logging.Output = logFile
+		if expanded, err := expandPath(logFile); err == nil {
+			cfg.Logging.Output = expanded
+		} else {
+			cfg.Logging.Output = logFile
+		}
 	}
 
 	// 数据目录
 	if dataDir := os.Getenv("PROCMAN_DATA_DIR"); dataDir != "" {
-		cfg.Storage.DataDir = dataDir
+		if expanded, err := expandPath(dataDir); err == nil {
+			cfg.Storage.DataDir = expanded
+		} else {
+			cfg.Storage.DataDir = dataDir
+		}
 	}
 
 	// PID 文件
 	if pidFile := os.Getenv("PROCMAN_PID_FILE"); pidFile != "" {
-		cfg.PIDFile = pidFile
+		if expanded, err := expandPath(pidFile); err == nil {
+			cfg.PIDFile = expanded
+		} else {
+			cfg.PIDFile = pidFile
+		}
 	}
 
 	// 认证配置
@@ -115,7 +130,11 @@ func (l *Loader) loadFromEnv(cfg *Config) {
 		cfg.Auth.Enabled = *authEnabled
 	}
 	if usersFile := os.Getenv("PROCMAN_USERS_FILE"); usersFile != "" {
-		cfg.Auth.UsersFile = usersFile
+		if expanded, err := expandPath(usersFile); err == nil {
+			cfg.Auth.UsersFile = expanded
+		} else {
+			cfg.Auth.UsersFile = usersFile
+		}
 	}
 
 	// 终端配置
@@ -131,7 +150,11 @@ func (l *Loader) loadFromEnv(cfg *Config) {
 		cfg.Storage.UseSQLite = *useSQLite
 	}
 	if dbPath := os.Getenv("PROCMAN_DB_PATH"); dbPath != "" {
-		cfg.Storage.DBPath = dbPath
+		if expanded, err := expandPath(dbPath); err == nil {
+			cfg.Storage.DBPath = expanded
+		} else {
+			cfg.Storage.DBPath = dbPath
+		}
 	}
 }
 
@@ -190,8 +213,15 @@ func (l *Loader) validate(cfg *Config) error {
 
 // getDefaultConfig 获取默认配置
 func getDefaultConfig() *Config {
+	// 展开所有默认路径
+	pidFile, _ := expandPath("~/.procman/procman.pid")
+	usersFile, _ := expandPath("~/.procman/users.txt")
+	dataDir, _ := expandPath("~/.procman/data")
+	logDir, _ := expandPath("~/.procman/logs")
+	dbPath, _ := expandPath("~/.procman/procman.db")
+	
 	return &Config{
-		PIDFile: "~/.procman/procman.pid",
+		PIDFile: pidFile,
 		Server: ServerConfig{
 			Port:        8080,
 			Host:        "0.0.0.0",
@@ -220,14 +250,14 @@ func getDefaultConfig() *Config {
 		},
 		Auth: AuthConfig{
 			Enabled:    false,
-			UsersFile:  "~/.procman/users.txt",
+			UsersFile:  usersFile,
 			SessionTTL: 1440, // 24小时
 		},
 		Storage: StorageConfig{
-			DataDir:   "~/.procman/data",
-			LogDir:    "~/.procman/logs",
+			DataDir:   dataDir,
+			LogDir:    logDir,
 			UseSQLite: false,
-			DBPath:    "~/.procman/procman.db",
+			DBPath:    dbPath,
 		},
 	}
 }
@@ -265,6 +295,51 @@ func getEnvBool(key string) *bool {
 	}
 	b := strings.ToLower(val) == "true" || val == "1"
 	return &b
+}
+
+// expandConfigPaths 展开配置中的所有路径
+func (l *Loader) expandConfigPaths(cfg *Config) {
+	// 展开PID文件路径
+	if cfg.PIDFile != "" {
+		if expanded, err := expandPath(cfg.PIDFile); err == nil {
+			cfg.PIDFile = expanded
+		}
+	}
+
+	// 展开用户文件路径
+	if cfg.Auth.UsersFile != "" {
+		if expanded, err := expandPath(cfg.Auth.UsersFile); err == nil {
+			cfg.Auth.UsersFile = expanded
+		}
+	}
+
+	// 展开数据目录路径
+	if cfg.Storage.DataDir != "" {
+		if expanded, err := expandPath(cfg.Storage.DataDir); err == nil {
+			cfg.Storage.DataDir = expanded
+		}
+	}
+
+	// 展开日志目录路径
+	if cfg.Storage.LogDir != "" {
+		if expanded, err := expandPath(cfg.Storage.LogDir); err == nil {
+			cfg.Storage.LogDir = expanded
+		}
+	}
+
+	// 展开数据库路径
+	if cfg.Storage.DBPath != "" {
+		if expanded, err := expandPath(cfg.Storage.DBPath); err == nil {
+			cfg.Storage.DBPath = expanded
+		}
+	}
+
+	// 展开日志输出路径
+	if cfg.Logging.Output != "" && cfg.Logging.Output != "stdout" && cfg.Logging.Output != "stderr" {
+		if expanded, err := expandPath(cfg.Logging.Output); err == nil {
+			cfg.Logging.Output = expanded
+		}
+	}
 }
 
 // expandPath 展开路径中的 ~
