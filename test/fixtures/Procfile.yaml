@@ -1,0 +1,25 @@
+web: npm start
+  type: service
+  port: 3000
+  env:
+    NODE_ENV: development
+  healthcheck:
+    path: /health
+    interval: 30s
+    
+worker: node worker.js
+  type: service
+  env:
+    NODE_ENV: development
+    
+dashboard:
+  type: link
+  url: https://admin.example.com
+  description: Admin Dashboard
+  icon: chart
+  
+docs:
+  type: link
+  url: https://docs.example.com
+  description: Documentation
+  icon: book

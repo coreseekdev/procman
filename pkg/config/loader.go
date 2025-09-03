@@ -1,0 +1,262 @@
+package config
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"gopkg.in/yaml.v3"
+)
+
+// Loader 配置加载器
+type Loader struct {
+	defaults *Config
+}
+
+// NewLoader 创建新的配置加载器
+func NewLoader() *Loader {
+	return &Loader{
+		defaults: getDefaultConfig(),
+	}
+}
+
+// Load 加载配置
+func (l *Loader) Load(configFile string) (*Config, error) {
+	cfg := l.defaults.Copy()
+
+	// 1. 加载配置文件
+	if configFile != "" {
+		if err := l.loadFromFile(cfg, configFile); err != nil {
+			return nil, fmt.Errorf("failed to load config file: %w", err)
+		}
+	} else {
+		// 尝试默认配置文件位置
+		defaultPaths := []string{
+			"~/.procman/config.yaml",
+			"~/.procman/config.yml",
+			"./config.yaml",
+			"./config.yml",
+		}
+
+		for _, path := range defaultPaths {
+			if expandedPath, err := expandPath(path); err == nil {
+				if _, err := os.Stat(expandedPath); err == nil {
+					if err := l.loadFromFile(cfg, expandedPath); err == nil {
+						break
+					}
+				}
+			}
+		}
+	}
+
+	// 2. 加载环境变量
+	l.loadFromEnv(cfg)
+
+	// 3. 验证配置
+	if err := l.validate(cfg); err != nil {
+		return nil, fmt.Errorf("invalid configuration: %w", err)
+	}
+
+	return cfg, nil
+}
+
+// loadFromFile 从文件加载配置
+func (l *Loader) loadFromFile(cfg *Config, configFile string) error {
+	data, err := os.ReadFile(configFile)
+	if err != nil {
+		return err
+	}
+
+	// 根据文件扩展名决定解析方式
+	switch filepath.Ext(configFile) {
+	case ".yaml", ".yml":
+		if err := yaml.Unmarshal(data, cfg); err != nil {
+			return err
+		}
+	default:
+		return fmt.Errorf("unsupported config file format: %s", filepath.Ext(configFile))
+	}
+
+	return nil
+}
+
+// loadFromEnv 从环境变量加载配置
+func (l *Loader) loadFromEnv(cfg *Config) {
+	// Server 配置
+	if port := getEnvInt("PROCMAN_PORT"); port > 0 {
+		cfg.Server.Port = port
+	}
+	if host := os.Getenv("PROCMAN_HOST"); host != "" {
+		cfg.Server.Host = host
+	}
+
+	// 日志配置
+	if logLevel := os.Getenv("PROCMAN_LOG_LEVEL"); logLevel != "" {
+		cfg.Logging.Level = logLevel
+	}
+	if logFile := os.Getenv("PROCMAN_LOG_FILE"); logFile != "" {
+		cfg.Logging.Output = logFile
+	}
+
+	// 数据目录
+	if dataDir := os.Getenv("PROCMAN_DATA_DIR"); dataDir != "" {
+		cfg.Storage.DataDir = dataDir
+	}
+
+	// PID 文件
+	if pidFile := os.Getenv("PROCMAN_PID_FILE"); pidFile != "" {
+		cfg.PIDFile = pidFile
+	}
+
+	// 认证配置
+	if authEnabled := getEnvBool("PROCMAN_AUTH_ENABLED"); authEnabled != nil {
+		cfg.Auth.Enabled = *authEnabled
+	}
+	if usersFile := os.Getenv("PROCMAN_USERS_FILE"); usersFile != "" {
+		cfg.Auth.UsersFile = usersFile
+	}
+
+	// 终端配置
+	if maxSessions := getEnvInt("PROCMAN_MAX_TERMINAL_SESSIONS"); maxSessions > 0 {
+		cfg.Terminal.MaxSessions = maxSessions
+	}
+	if shell := os.Getenv("PROCMAN_SHELL"); shell != "" {
+		cfg.Terminal.Shell = shell
+	}
+
+	// 存储配置
+	if useSQLite := getEnvBool("PROCMAN_USE_SQLITE"); useSQLite != nil {
+		cfg.Storage.UseSQLite = *useSQLite
+	}
+	if dbPath := os.Getenv("PROCMAN_DB_PATH"); dbPath != "" {
+		cfg.Storage.DBPath = dbPath
+	}
+}
+
+// validate 验证配置
+func (l *Loader) validate(cfg *Config) error {
+	// 验证服务器配置
+	if cfg.Server.Port <= 0 || cfg.Server.Port > 65535 {
+		return fmt.Errorf("invalid server port: %d", cfg.Server.Port)
+	}
+
+	// 验证终端配置
+	if cfg.Terminal.MaxSessions <= 0 {
+		return fmt.Errorf("max terminal sessions must be positive")
+	}
+
+	// 验证存储配置
+	if cfg.Storage.DataDir == "" {
+		return fmt.Errorf("data directory cannot be empty")
+	}
+
+	// 确保目录存在
+	dirs := []string{
+		cfg.Storage.DataDir,
+		filepath.Dir(cfg.PIDFile),
+		filepath.Dir(cfg.Logging.Output),
+	}
+
+	for _, dir := range dirs {
+		if dir != "" && dir != "." {
+			if err := os.MkdirAll(dir, 0755); err != nil {
+				return fmt.Errorf("failed to create directory %s: %w", dir, err)
+			}
+		}
+	}
+
+	return nil
+}
+
+// getDefaultConfig 获取默认配置
+func getDefaultConfig() *Config {
+	return &Config{
+		PIDFile: "~/.procman/procman.pid",
+		Server: ServerConfig{
+			Port:        8080,
+			Host:        "0.0.0.0",
+			ReadTimeout:  30 * time.Second,
+			WriteTimeout: 30 * time.Second,
+			IdleTimeout:  60 * time.Second,
+		},
+		Procfile: ProcfileConfig{
+			Path:      "Procfile",
+			AutoReload: false,
+		},
+		Logging: LoggingConfig{
+			Level:      "info",
+			Format:     "text",
+			Output:     "stdout",
+			MaxSize:    100,
+			MaxBackups: 5,
+			MaxAge:     30,
+			Compress:   true,
+		},
+		Terminal: TerminalConfig{
+			MaxSessions:  10,
+			Timeout:      30 * time.Minute,
+			Shell:        "/bin/bash",
+			AllowedUsers: []string{},
+		},
+		Auth: AuthConfig{
+			Enabled:    false,
+			UsersFile:  "~/.procman/users.txt",
+			SessionTTL: 1440, // 24小时
+		},
+		Storage: StorageConfig{
+			DataDir:   "~/.procman/data",
+			LogDir:    "~/.procman/logs",
+			UseSQLite: false,
+			DBPath:    "~/.procman/procman.db",
+		},
+	}
+}
+
+// Copy 复制配置
+func (c *Config) Copy() *Config {
+	copy := *c
+	// 深拷贝切片和映射
+	if c.Server.TLS != nil {
+		tlsCopy := *c.Server.TLS
+		copy.Server.TLS = &tlsCopy
+	}
+	return &copy
+}
+
+// getEnvInt 获取整数环境变量
+func getEnvInt(key string) int {
+	val := os.Getenv(key)
+	if val == "" {
+		return 0
+	}
+	var result int
+	_, err := fmt.Sscanf(val, "%d", &result)
+	if err != nil {
+		return 0
+	}
+	return result
+}
+
+// getEnvBool 获取布尔环境变量
+func getEnvBool(key string) *bool {
+	val := os.Getenv(key)
+	if val == "" {
+		return nil
+	}
+	b := strings.ToLower(val) == "true" || val == "1"
+	return &b
+}
+
+// expandPath 展开路径中的 ~
+func expandPath(path string) (string, error) {
+	if strings.HasPrefix(path, "~/") {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", err
+		}
+		return filepath.Join(home, path[2:]), nil
+	}
+	return path, nil
+}

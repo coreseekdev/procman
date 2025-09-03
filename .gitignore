@@ -1,0 +1,103 @@
+# Binaries for programs and plugins
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+procman
+procman.exe
+procman-*
+
+# Test binary, built with `go test -c`
+*.test
+
+# Output of the go coverage tool
+*.out
+
+# Go workspace files
+go.work
+
+# Environment variables
+.env
+.env.local
+
+# OS generated files
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+
+# Editor directories and files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Logs
+*.log
+logs/
+*.log.*
+
+# Temporary files
+tmp/
+temp/
+*.tmp
+*.temp
+
+# Configuration files with sensitive data
+config.local.json
+*.local.yaml
+*.local.yml
+
+# PID files
+*.pid
+
+# Data directories
+data/
+*.db
+*.sqlite
+*.sqlite3
+
+# Test outputs
+test-results/
+coverage.html
+coverage.xml
+
+# Build directories
+build/
+dist/
+bin/
+
+# Node modules (if using frontend)
+node_modules/
+
+# Runtime data
+pids
+*.pid
+*.seed
+*.pid.lock
+
+# Coverage directory used by tools like istanbul
+coverage/
+.nyc_output
+
+# Dependency directories
+vendor/
+
+# Debug files
+debug
+debug.exe
+
+# Profiling files
+*.prof
+*.pprof
+
+# Benchmark results
+benchmark.txt
+
+# Docker
+.dockerignore

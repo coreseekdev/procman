@@ -1,0 +1,3 @@
+web: echo "web service running" && sleep infinity
+worker: echo "worker service running" && sleep infinity
+db: echo "database service running" && sleep infinity

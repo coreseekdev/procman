@@ -1,0 +1,3 @@
+db: echo "Starting database..." && sleep 2 && echo "Database ready"
+redis: echo "Starting redis..." && sleep 1 && echo "Redis ready"
+web: echo "Waiting for services..." && sleep 3 && echo "Web service running"
