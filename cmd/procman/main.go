@@ -21,6 +21,7 @@ import (
 	"github.com/coreseekdev/procman/pkg/events"
 	"github.com/coreseekdev/procman/pkg/logstream"
 	"github.com/coreseekdev/procman/pkg/process"
+	"github.com/coreseekdev/procman/pkg/procfile"
 	"github.com/coreseekdev/procman/pkg/server"
 	"github.com/coreseekdev/procman/pkg/terminal"
 	"github.com/coreseekdev/procman/pkg/websocket"
@@ -30,7 +31,7 @@ var (
 	configFile string
 	pidFile    string
 	port       int
-	procfile   string
+	procfilePath string
 )
 
 func main() {
@@ -38,7 +39,7 @@ func main() {
 	flag.StringVar(&configFile, "config", "", "Path to config file")
 	flag.StringVar(&pidFile, "pid-file", "", "Path to PID file")
 	flag.IntVar(&port, "port", 0, "Port to listen on")
-	flag.StringVar(&procfile, "procfile", "", "Path to Procfile")
+	flag.StringVar(&procfilePath, "procfile", "", "Path to Procfile")
 	flag.Usage = usage
 	flag.Parse()
 
@@ -56,8 +57,8 @@ func main() {
 	if port != 0 {
 		cfg.Server.Port = port
 	}
-	if procfile != "" {
-		cfg.Procfile.Path = procfile
+	if procfilePath != "" {
+		cfg.Procfile.Path = procfilePath
 	}
 
 	// Parse command
@@ -140,6 +141,35 @@ func runForeground(cfg *config.Config) {
 	// Output the admin token for debugging
 	d.OutputAdminToken()
 	
+	// Load Procfile (similar to daemon mode)
+	var pf *procfile.Procfile
+	procfilePath := cfg.Procfile.Path
+	if procfilePath == "" {
+		procfilePath = "Procfile"
+	}
+	
+	// Try to find and load Procfile
+	if _, err := os.Stat(procfilePath); os.IsNotExist(err) {
+		// Try default locations
+		if path, err := procfile.FindProcfile(); err == nil {
+			procfilePath = path
+			pf, err = procfile.Parse(procfilePath)
+			if err != nil {
+				log.Printf("Warning: failed to parse Procfile: %v", err)
+				pf = procfile.New()
+			}
+		} else {
+			// No Procfile found, create an empty one
+			pf = procfile.New()
+		}
+	} else {
+		pf, err = procfile.Parse(procfilePath)
+		if err != nil {
+			log.Printf("Warning: failed to parse Procfile: %v", err)
+			pf = procfile.New()
+		}
+	}
+	
 	// Initialize all components
 	wsHub := websocket.NewHub()
 	eventBus := events.NewEventBus()
@@ -151,6 +181,12 @@ func runForeground(cfg *config.Config) {
 		log.Fatalf("Failed to create log directory: %v", err)
 	}
 	
+	// Create process manager
+	procManager := process.NewProcessManager(pf, tmpDir)
+	if err := procManager.CreateProcesses(); err != nil {
+		log.Printf("Warning: failed to create processes: %v", err)
+	}
+	
 	logStreamer := logstream.NewLogStreamer(logDir, eventBus, wsHub)
 	terminalMgr := terminal.NewTerminalManager(tmpDir, eventBus, wsHub)
 	
@@ -158,6 +194,7 @@ func runForeground(cfg *config.Config) {
 	srv := server.New(&server.ServerConfig{
 		Port:           cfg.Server.Port,
 		DataDir:        cfg.Storage.DataDir,
+		ProcessManager: procManager,
 		WebSocketHub:   wsHub,
 		EventBus:       eventBus,
 		LogStreamer:    logStreamer,
