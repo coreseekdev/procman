@@ -14,8 +14,6 @@ type ProcessStatus struct {
 	ExitCode       int           `json:"exitCode"`
 	RestartCount   int           `json:"restartCount"`
 	StartTime      time.Time     `json:"startTime"`
-	EndTime        time.Time     `json:"endTime"`
-	Uptime         time.Duration `json:"uptime"`
 	HealthStatus   *HealthStatus `json:"healthStatus,omitempty"`
 }
 

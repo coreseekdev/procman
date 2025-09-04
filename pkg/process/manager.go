@@ -400,8 +400,6 @@ func (pm *ProcessManager) GetProcessStatus(processID string) (*ProcessStatus, er
 		ExitCode:    process.ExitCode,
 		RestartCount: process.RestartCount,
 		StartTime:   process.StartTime,
-		EndTime:     process.EndTime,
-		Uptime:      time.Since(process.StartTime),
 	}
 	
 	// 添加健康检查状态

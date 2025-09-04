@@ -417,8 +417,9 @@ func listProcesses(cfg *config.Config) {
 	
 	for id, proc := range result.Processes {
 		uptime := "0s"
-		if proc.Uptime > 0 {
-			uptime = formatDuration(proc.Uptime)
+		if !proc.StartTime.IsZero() && proc.State == "running" {
+			duration := time.Since(proc.StartTime)
+			uptime = formatDuration(duration)
 		}
 		
 		pid := "-"
