@@ -37,25 +37,92 @@
         #status.connected {
             color: #44ff44;
         }
+        #theme-selector {
+            position: fixed;
+            top: 10px;
+            left: 10px;
+            background: rgba(0, 0, 0, 0.8);
+            padding: 8px;
+            border-radius: 5px;
+            z-index: 1000;
+        }
+        #theme-selector select {
+            background: #333;
+            color: #fff;
+            border: 1px solid #555;
+            padding: 4px 8px;
+            border-radius: 3px;
+            font-size: 12px;
+        }
+        #theme-selector select:focus {
+            outline: none;
+            border-color: #00ff00;
+        }
     </style>
 </head>
 <body>
+    <div id="theme-selector">
+        <select id="theme-select">
+            <option value="classic">Classic (Green)</option>
+            <option value="solarized">Solarized</option>
+            <option value="monokai">Monokai</option>
+            <option value="dracula">Dracula</option>
+            <option value="ocean">Ocean</option>
+        </select>
+    </div>
     <div id="status">Connecting...</div>
     <div id="terminal"></div>
 
     <script src="https://cdn.jsdelivr.net/npm/@xterm/xterm/lib/xterm.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/@xterm/addon-fit/lib/addon-fit.js"></script>
     <script>
+        // 终端主题配置
+        const terminalThemes = {
+            classic: {
+                background: '#1a1a1a',
+                foreground: '#00ff00',
+                cursor: '#00ff00',
+                selection: '#444444'
+            },
+            solarized: {
+                background: '#002b36',
+                foreground: '#839496',
+                cursor: '#93a1a1',
+                selection: '#073642'
+            },
+            monokai: {
+                background: '#272822',
+                foreground: '#f8f8f2',
+                cursor: '#f8f8f2',
+                selection: '#49483e'
+            },
+            dracula: {
+                background: '#282a36',
+                foreground: '#f8f8f2',
+                cursor: '#f8f8f2',
+                selection: '#44475a'
+            },
+            ocean: {
+                background: '#0b1416',
+                foreground: '#8b9dc3',
+                cursor: '#8b9dc3',
+                selection: '#1e2b2e'
+            }
+        };
+
         class TerminalClient {
             constructor() {
                 this.term = null;
                 this.ws = null;
                 this.fitAddon = null;
                 this.status = document.getElementById('status');
+                this.themeSelect = document.getElementById('theme-select');
                 this.reconnectAttempts = 0;
                 this.maxReconnectAttempts = 5;
+                this.currentTheme = 'classic';
                 
                 this.initTerminal();
+                this.initThemeSelector();
                 this.connect();
             }
 
@@ -105,6 +172,41 @@
                 this.term.onResize((size) => {
                     this.sendResize(size.rows, size.cols);
                 });
+            }
+
+            initThemeSelector() {
+                // 从localStorage加载保存的主题
+                const savedTheme = localStorage.getItem('terminal_theme');
+                if (savedTheme && terminalThemes[savedTheme]) {
+                    this.currentTheme = savedTheme;
+                    this.themeSelect.value = savedTheme;
+                }
+
+                // 监听主题选择变化
+                this.themeSelect.addEventListener('change', (e) => {
+                    this.changeTheme(e.target.value);
+                });
+
+                // 应用当前主题
+                this.applyTheme(this.currentTheme);
+            }
+
+            changeTheme(themeName) {
+                if (terminalThemes[themeName]) {
+                    this.currentTheme = themeName;
+                    this.applyTheme(themeName);
+                    // 保存到localStorage
+                    localStorage.setItem('terminal_theme', themeName);
+                }
+            }
+
+            applyTheme(themeName) {
+                const theme = terminalThemes[themeName];
+                if (theme && this.term) {
+                    this.term.options.theme = theme;
+                    // 强制重新渲染
+                    this.term.refresh(0, this.term.rows - 1);
+                }
             }
 
             fitTerminal() {
