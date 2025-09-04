@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Procman Terminal</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            font-family: monospace;
+            background: #1a1a1a;
+            color: #00ff00;
+        }
+        #terminal {
+            width: 100vw;
+            height: 100vh;
+            padding: 10px;
+            box-sizing: border-box;
+            overflow: auto;
+        }
+        #terminal-content {
+            white-space: pre-wrap;
+            word-wrap: break-word;
+        }
+        #terminal-input {
+            width: 100%;
+            background: transparent;
+            border: none;
+            color: #00ff00;
+            font-family: monospace;
+            font-size: 14px;
+            outline: none;
+        }
+        .cursor {
+            animation: blink 1s infinite;
+        }
+        @keyframes blink {
+            0%, 50% { opacity: 1; }
+            51%, 100% { opacity: 0; }
+        }
+    </style>
+</head>
+<body>
+    <div id="terminal">
+        <div id="terminal-content"></div>
+        <div>
+            <span id="prompt">$ </span>
+            <input type="text" id="terminal-input" autofocus>
+            <span class="cursor">_</span>
+        </div>
+    </div>
+
+    <script>
+        class TerminalClient {
+            constructor() {
+                this.ws = null;
+                this.output = document.getElementById('terminal-content');
+                this.input = document.getElementById('terminal-input');
+                this.prompt = document.getElementById('prompt');
+                this.currentLine = '';
+                
+                this.connect();
+                this.setupInput();
+            }
+
+            connect() {
+                // 获取token
+                const token = this.getToken();
+                if (!token) {
+                    this.appendOutput('Error: No admin token found. Please run procman with PROCMAN_ADMIN_TOKEN environment variable.\n');
+                    return;
+                }
+
+                // 连接WebSocket
+                const wsUrl = `ws://localhost:8080/terminal/ws?token=${token}&rows=24&cols=80&command=bash`;
+                this.ws = new WebSocket(wsUrl);
+
+                this.ws.onopen = () => {
+                    this.appendOutput('Connected to terminal\n');
+                    this.input.focus();
+                };
+
+                this.ws.onmessage = (event) => {
+                    this.handleMessage(event.data);
+                };
+
+                this.ws.onclose = () => {
+                    this.appendOutput('\nDisconnected from terminal\n');
+                };
+
+                this.ws.onerror = (error) => {
+                    this.appendOutput(`\nWebSocket error: ${error}\n`);
+                };
+            }
+
+            getToken() {
+                // 尝试从URL参数获取token
+                const urlParams = new URLSearchParams(window.location.search);
+                const token = urlParams.get('token');
+                if (token) return token;
+
+                // 尝试从localStorage获取
+                const storedToken = localStorage.getItem('procman_token');
+                if (storedToken) return storedToken;
+
+                // 如果没有token，提示用户输入
+                const userToken = prompt('Please enter admin token:');
+                if (userToken) {
+                    localStorage.setItem('procman_token', userToken);
+                    return userToken;
+                }
+
+                return null;
+            }
+
+            handleMessage(data) {
+                try {
+                    // 解析消息格式: [type][data]
+                    if (data.length > 0) {
+                        const messageType = data[0];
+                        const messageData = data.substring(1);
+                        
+                        switch (messageType) {
+                            case '1': // 输出
+                                this.appendOutput(atob(messageData));
+                                break;
+                            case '2': // pong
+                                // 忽略pong响应
+                                break;
+                            case '3': // 窗口标题
+                                // 忽略窗口标题
+                                break;
+                            default:
+                                console.log('Unknown message type:', messageType, messageData);
+                        }
+                    }
+                } catch (error) {
+                    console.error('Error handling message:', error);
+                    this.appendOutput(`Error: ${error}\n`);
+                }
+            }
+
+            setupInput() {
+                this.input.addEventListener('keydown', (e) => {
+                    if (e.key === 'Enter') {
+                        const command = this.input.value;
+                        this.sendCommand(command);
+                        this.appendOutput(`$ ${command}\n`);
+                        this.input.value = '';
+                    } else if (e.key === 'ArrowUp') {
+                        // 上箭头键处理历史命令
+                        e.preventDefault();
+                    } else if (e.key === 'ArrowDown') {
+                        // 下箭头键处理历史命令
+                        e.preventDefault();
+                    }
+                });
+
+                // 保持输入框焦点
+                document.addEventListener('click', () => {
+                    this.input.focus();
+                });
+            }
+
+            sendCommand(command) {
+                if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+                    // 发送格式: [type][data]
+                    const message = '1' + btoa(command + '\n');
+                    this.ws.send(message);
+                }
+            }
+
+            appendOutput(text) {
+                this.output.textContent += text;
+                // 自动滚动到底部
+                window.scrollTo(0, document.body.scrollHeight);
+            }
+        }
+
+        // 页面加载完成后启动终端
+        document.addEventListener('DOMContentLoaded', () => {
+            new TerminalClient();
+        });
+    </script>
+</body>
+</html>
