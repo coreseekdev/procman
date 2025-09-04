@@ -96,6 +96,14 @@ func (ob *OutputBuffer) Clear() {
 	ob.buffer.Init()
 }
 
+// Len 获取缓冲区长度
+func (ob *OutputBuffer) Len() int {
+	ob.mu.Lock()
+	defer ob.mu.Unlock()
+	return ob.buffer.Len()
+}
+
+
 // TerminalSize 终端尺寸
 type TerminalSize struct {
 	Rows uint16 `json:"rows"`
