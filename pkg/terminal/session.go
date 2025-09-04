@@ -45,6 +45,7 @@ type TerminalSession struct {
 	outputBuffer *OutputBuffer
 	inputCtx     context.Context
 	inputCancel  context.CancelFunc
+	inputActive  bool  // 跟踪输入处理goroutine是否活跃
 }
 
 // OutputBuffer 输出缓冲区
@@ -133,6 +134,7 @@ func NewTerminalSession(processID, workingDir, command string, env []string, row
 		outputBuffer: NewOutputBuffer(128 * 1024), // 128K buffer
 		inputCtx:     inputCtx,
 		inputCancel:  inputCancel,
+		inputActive:  false,
 	}
 }
 
@@ -170,7 +172,7 @@ func (ts *TerminalSession) Start() error {
 
 	// 启动 goroutines
 	go ts.readOutput()
-	go ts.processInputWithContext()
+	go ts.startInputProcessor()
 	go ts.monitorProcess()
 
 	// 发送启动事件
@@ -199,7 +201,9 @@ func (ts *TerminalSession) Stop() error {
 
 	// 取消输入处理goroutine
 	if ts.inputCancel != nil {
+		ts.logger.Infof("Cancelling input processor for session %s (stop)", ts.ID)
 		ts.inputCancel()
+		ts.inputCancel = nil
 	}
 
 	// 发送停止信号
@@ -353,6 +357,27 @@ func (ts *TerminalSession) processInput() {
 	}
 }
 
+// startInputProcessor 启动输入处理器
+func (ts *TerminalSession) startInputProcessor() {
+	ts.mu.Lock()
+	if ts.inputActive {
+		ts.mu.Unlock()
+		ts.logger.Warnf("Input processor already active for session %s", ts.ID)
+		return
+	}
+	ts.inputActive = true
+	ts.mu.Unlock()
+
+	defer func() {
+		ts.mu.Lock()
+		ts.inputActive = false
+		ts.mu.Unlock()
+		ts.logger.Infof("Input processor stopped for session %s", ts.ID)
+	}()
+
+	ts.processInputWithContext()
+}
+
 // processInputWithContext 使用上下文处理输入
 func (ts *TerminalSession) processInputWithContext() {
 	for {
@@ -372,8 +397,10 @@ func (ts *TerminalSession) processInputWithContext() {
 			}
 
 		case <-ts.inputCtx.Done():
+			ts.logger.Infof("Input processor cancelled for session %s", ts.ID)
 			return
 		case <-ts.doneChan:
+			ts.logger.Infof("Input processor stopped by doneChan for session %s", ts.ID)
 			return
 		}
 	}
@@ -451,13 +478,32 @@ func (ts *TerminalSession) DetachWebSocket() {
 	
 	// 取消输入处理goroutine
 	if ts.inputCancel != nil {
+		ts.logger.Infof("Cancelling input processor for session %s", ts.ID)
 		ts.inputCancel()
+		ts.inputCancel = nil
 	}
 	
-	// 创建新的上下文用于后续恢复
-	inputCtx, inputCancel := context.WithCancel(context.Background())
-	ts.inputCtx = inputCtx
-	ts.inputCancel = inputCancel
+	// 等待输入处理goroutine退出
+	if ts.inputActive {
+		ts.logger.Infof("Waiting for input processor to stop for session %s", ts.ID)
+		// 给一些时间让goroutine退出
+		timeout := time.After(500 * time.Millisecond)
+		ticker := time.NewTicker(50 * time.Millisecond)
+		defer ticker.Stop()
+		
+	waitLoop:
+		for {
+			select {
+			case <-ticker.C:
+				if !ts.inputActive {
+					break waitLoop
+				}
+			case <-timeout:
+				ts.logger.Debugf("Timeout waiting for input processor to stop for session %s", ts.ID)
+				break waitLoop
+			}
+		}
+	}
 	
 	ts.logger.Infof("Terminal session %s detached from WebSocket", ts.ID)
 }
@@ -467,8 +513,13 @@ func (ts *TerminalSession) ReattachWebSocket() {
 	ts.mu.Lock()
 	defer ts.mu.Unlock()
 	
-	// 重新启动输入处理goroutine
-	go ts.processInputWithContext()
+	// 创建新的上下文
+	inputCtx, inputCancel := context.WithCancel(context.Background())
+	ts.inputCtx = inputCtx
+	ts.inputCancel = inputCancel
+	
+	// 启动输入处理goroutine
+	go ts.startInputProcessor()
 	
 	ts.logger.Infof("Terminal session %s reattached to WebSocket", ts.ID)
 }

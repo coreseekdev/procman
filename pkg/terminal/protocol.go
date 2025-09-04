@@ -27,11 +27,14 @@ const (
 
 // TerminalProtocol 终端协议处理器
 type TerminalProtocol struct {
-	session     *TerminalSession
-	conn        *wslib.Conn
+	session      *TerminalSession
+	conn         *wslib.Conn
 	logger       *logrus.Logger
-	bufferSize  int
-	writeMutex  sync.Mutex
+	bufferSize   int
+	writeMutex   sync.Mutex
+	connClosed   bool
+	connMutex    sync.RWMutex
+	readDoneChan chan struct{}
 }
 
 // ProtocolMessage 协议消息
@@ -54,10 +57,12 @@ type InputMessage struct {
 // NewTerminalProtocol 创建新的终端协议处理器
 func NewTerminalProtocol(session *TerminalSession, conn *wslib.Conn) *TerminalProtocol {
 	return &TerminalProtocol{
-		session:    session,
-		conn:       conn,
-		logger:     logrus.New(),
-		bufferSize: 1024,
+		session:      session,
+		conn:         conn,
+		logger:       logrus.New(),
+		bufferSize:   1024,
+		connClosed:   false,
+		readDoneChan: make(chan struct{}),
 	}
 }
 
@@ -65,6 +70,8 @@ func NewTerminalProtocol(session *TerminalSession, conn *wslib.Conn) *TerminalPr
 func (tp *TerminalProtocol) HandleConnection() {
 	defer func() {
 		tp.conn.Close()
+		// 停止读取goroutine
+		close(tp.readDoneChan)
 		// 不停止session，只分离WebSocket连接
 		tp.session.DetachWebSocket()
 	}()
@@ -101,9 +108,17 @@ func (tp *TerminalProtocol) sendBufferedOutput() {
 
 // readFromTerminal 从终端读取数据并发送到WebSocket
 func (tp *TerminalProtocol) readFromTerminal() {
+	defer func() {
+		tp.logger.Infof("readFromTerminal goroutine stopped for session %s", tp.session.ID)
+	}()
+
 	for {
 		select {
+		case <-tp.readDoneChan:
+			tp.logger.Infof("readFromTerminal received done signal for session %s", tp.session.ID)
+			return
 		case <-tp.session.doneChan:
+			tp.logger.Infof("readFromTerminal received session done signal for session %s", tp.session.ID)
 			return
 		case data := <-tp.session.outputChan:
 			tp.sendOutput(data)
@@ -186,6 +201,13 @@ func (tp *TerminalProtocol) handleResize(data []byte) {
 
 // sendOutput 发送输出数据
 func (tp *TerminalProtocol) sendOutput(data []byte) {
+	tp.connMutex.RLock()
+	if tp.connClosed {
+		tp.connMutex.RUnlock()
+		return
+	}
+	tp.connMutex.RUnlock()
+
 	encoded := base64.StdEncoding.EncodeToString(data)
 	tp.writeMessage(MsgOutput, encoded)
 }
@@ -215,13 +237,26 @@ func (tp *TerminalProtocol) writeMessage(msgType byte, data string) {
 	tp.writeMutex.Lock()
 	defer tp.writeMutex.Unlock()
 
+	tp.connMutex.RLock()
+	if tp.connClosed {
+		tp.connMutex.RUnlock()
+		return
+	}
+	tp.connMutex.RUnlock()
+
 	message := make([]byte, 0, len(data)+1)
 	message = append(message, msgType)
 	message = append(message, data...)
 
 	err := tp.conn.WriteMessage(wslib.TextMessage, message)
 	if err != nil {
-		tp.logger.Printf("Failed to write message: %v", err)
+		tp.logger.Debugf("Failed to write message: %v", err)
+		// 如果连接关闭，标记连接状态
+		if wslib.IsUnexpectedCloseError(err, wslib.CloseGoingAway, wslib.CloseNormalClosure) {
+			tp.connMutex.Lock()
+			tp.connClosed = true
+			tp.connMutex.Unlock()
+		}
 	}
 }
 
