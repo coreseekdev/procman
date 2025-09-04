@@ -8,28 +8,83 @@
     <style>
         body {
             margin: 0;
-            padding: 0;
-            background: #1a1a1a;
+            padding: 20px;
+            background: #2a2a2a;
             font-family: monospace;
         }
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+            background: #1a1a1a;
+            border-radius: 8px;
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.3);
+            overflow: hidden;
+        }
+        .header {
+            background: #333;
+            padding: 15px 20px;
+            border-bottom: 1px solid #555;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        .header h1 {
+            margin: 0;
+            color: #fff;
+            font-size: 18px;
+            font-weight: 500;
+        }
+        .header-controls {
+            display: flex;
+            align-items: center;
+            gap: 15px;
+        }
+        #theme-selector {
+            background: rgba(0, 0, 0, 0.6);
+            padding: 6px 10px;
+            border-radius: 4px;
+            border: 1px solid #555;
+        }
+        #theme-selector select {
+            background: transparent;
+            color: #fff;
+            border: none;
+            padding: 2px 6px;
+            border-radius: 3px;
+            font-size: 12px;
+            cursor: pointer;
+        }
+        #theme-selector select:focus {
+            outline: none;
+        }
+        #theme-selector select option {
+            background: #333;
+            color: #fff;
+        }
+        .terminal-container {
+            height: 600px;
+            position: relative;
+        }
         #terminal {
-            width: 100vw;
-            height: 100vh;
+            width: 100%;
+            height: 100%;
         }
         .xterm {
             height: 100% !important;
             width: 100% !important;
         }
+        .status-indicator {
+            position: absolute;
+            top: 15px;
+            right: 20px;
+            z-index: 100;
+        }
         #status {
-            position: fixed;
-            top: 10px;
-            right: 10px;
             background: rgba(0, 0, 0, 0.7);
             color: #00ff00;
             padding: 5px 10px;
             border-radius: 3px;
             font-size: 12px;
-            z-index: 1000;
         }
         #status.error {
             color: #ff4444;
@@ -37,41 +92,47 @@
         #status.connected {
             color: #44ff44;
         }
-        #theme-selector {
-            position: fixed;
-            top: 10px;
-            left: 10px;
-            background: rgba(0, 0, 0, 0.8);
-            padding: 8px;
-            border-radius: 5px;
-            z-index: 1000;
+        .resize-handle {
+            position: absolute;
+            bottom: 0;
+            right: 0;
+            width: 20px;
+            height: 20px;
+            cursor: se-resize;
+            background: linear-gradient(135deg, transparent 50%, #555 50%);
+            opacity: 0.5;
+            transition: opacity 0.2s;
         }
-        #theme-selector select {
-            background: #333;
-            color: #fff;
-            border: 1px solid #555;
-            padding: 4px 8px;
-            border-radius: 3px;
-            font-size: 12px;
-        }
-        #theme-selector select:focus {
-            outline: none;
-            border-color: #00ff00;
+        .resize-handle:hover {
+            opacity: 1;
         }
     </style>
 </head>
 <body>
-    <div id="theme-selector">
-        <select id="theme-select">
-            <option value="classic">Classic (Green)</option>
-            <option value="solarized">Solarized</option>
-            <option value="monokai">Monokai</option>
-            <option value="dracula">Dracula</option>
-            <option value="ocean">Ocean</option>
-        </select>
+    <div class="container">
+        <div class="header">
+            <h1>Procman Terminal</h1>
+            <div class="header-controls">
+                <div id="theme-selector">
+                    <select id="theme-select">
+                        <option value="classic">Classic (Green)</option>
+                        <option value="solarized">Solarized</option>
+                        <option value="monokai">Monokai</option>
+                        <option value="dracula">Dracula</option>
+                        <option value="ocean">Ocean</option>
+                    </select>
+                </div>
+                <button id="session-info-btn" style="background: #555; color: white; border: none; padding: 6px 12px; border-radius: 4px; cursor: pointer; font-size: 12px;">Session Info</button>
+            </div>
+        </div>
+        <div class="terminal-container">
+            <div class="status-indicator">
+                <div id="status">Connecting...</div>
+            </div>
+            <div id="terminal"></div>
+            <div class="resize-handle" title="Drag to resize"></div>
+        </div>
     </div>
-    <div id="status">Connecting...</div>
-    <div id="terminal"></div>
 
     <script src="https://cdn.jsdelivr.net/npm/@xterm/xterm/lib/xterm.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/@xterm/addon-fit/lib/addon-fit.js"></script>
@@ -120,9 +181,12 @@
                 this.reconnectAttempts = 0;
                 this.maxReconnectAttempts = 5;
                 this.currentTheme = 'classic';
+                this.isResizing = false;
                 
                 this.initTerminal();
                 this.initThemeSelector();
+                this.initResizeHandle();
+                this.initSessionInfoButton();
                 this.connect();
             }
 
@@ -209,6 +273,55 @@
                 }
             }
 
+            initResizeHandle() {
+                const resizeHandle = document.querySelector('.resize-handle');
+                const terminalContainer = document.querySelector('.terminal-container');
+                let startX, startY, startWidth, startHeight;
+
+                resizeHandle.addEventListener('mousedown', (e) => {
+                    this.isResizing = true;
+                    startX = e.clientX;
+                    startY = e.clientY;
+                    startWidth = terminalContainer.offsetWidth;
+                    startHeight = terminalContainer.offsetHeight;
+                    document.body.style.cursor = 'se-resize';
+                    document.body.style.userSelect = 'none';
+                    e.preventDefault();
+                });
+
+                document.addEventListener('mousemove', (e) => {
+                    if (!this.isResizing) return;
+                    
+                    const newWidth = Math.max(400, startWidth + e.clientX - startX);
+                    const newHeight = Math.max(300, startHeight + e.clientY - startY);
+                    
+                    terminalContainer.style.width = newWidth + 'px';
+                    terminalContainer.style.height = newHeight + 'px';
+                    
+                    // 重新调整终端大小
+                    setTimeout(() => {
+                        this.fitTerminal();
+                    }, 10);
+                });
+
+                document.addEventListener('mouseup', () => {
+                    if (this.isResizing) {
+                        this.isResizing = false;
+                        document.body.style.cursor = '';
+                        document.body.style.userSelect = '';
+                    }
+                });
+            }
+
+            initSessionInfoButton() {
+                const sessionInfoBtn = document.getElementById('session-info-btn');
+                if (sessionInfoBtn) {
+                    sessionInfoBtn.addEventListener('click', () => {
+                        this.showSessionInfo();
+                    });
+                }
+            }
+
             fitTerminal() {
                 if (this.fitAddon) {
                     this.fitAddon.fit();
@@ -223,8 +336,11 @@
                     return;
                 }
 
+                // 获取或生成session_key
+                let sessionKey = this.getSessionKey();
+                
                 // 连接WebSocket
-                const wsUrl = `ws://localhost:8080/terminal/ws?token=${token}&rows=${this.term.rows}&cols=${this.term.cols}&command=bash`;
+                const wsUrl = `ws://localhost:8080/terminal/ws?token=${token}&rows=${this.term.rows}&cols=${this.term.cols}&command=bash&session_key=${sessionKey}`;
                 this.ws = new WebSocket(wsUrl);
 
                 this.ws.onopen = () => {
@@ -354,9 +470,76 @@
                 }
             }
 
-            setStatus(message, type = '') {
+            getSessionKey() {
+                // 尝试从URL参数获取session_key
+                const urlParams = new URLSearchParams(window.location.search);
+                const sessionKey = urlParams.get('session_key');
+                if (sessionKey) return sessionKey;
+
+                // 尝试从localStorage获取
+                const storedKey = localStorage.getItem('terminal_session_key');
+                if (storedKey) return storedKey;
+
+                // 生成新的session_key
+                const newKey = this.generateSessionKey();
+                localStorage.setItem('terminal_session_key', newKey);
+                return newKey;
+            }
+
+            generateSessionKey() {
+                const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+                let result = '';
+                for (let i = 0; i < 32; i++) {
+                    result += chars.charAt(Math.floor(Math.random() * chars.length));
+                }
+                return result;
+            }
+
+          setStatus(message, type = '') {
                 this.status.textContent = message;
                 this.status.className = type;
+            }
+
+            // 显示当前session_key信息
+            showSessionInfo() {
+                const sessionKey = this.getSessionKey();
+                const url = new URL(window.location.href);
+                url.searchParams.set('session_key', sessionKey);
+                
+                // 创建信息提示
+                const info = document.createElement('div');
+                info.style.cssText = `
+                    position: fixed;
+                    bottom: 20px;
+                    left: 50%;
+                    transform: translateX(-50%);
+                    background: rgba(0, 0, 0, 0.9);
+                    color: #fff;
+                    padding: 15px 20px;
+                    border-radius: 8px;
+                    font-size: 12px;
+                    z-index: 2000;
+                    max-width: 600px;
+                    border: 1px solid #555;
+                `;
+                
+                info.innerHTML = `
+                    <div style="margin-bottom: 10px;"><strong>Session Key Information</strong></div>
+                    <div style="margin-bottom: 8px;"><strong>Current Session Key:</strong> <code style="background: #333; padding: 2px 4px; border-radius: 3px;">${sessionKey}</code></div>
+                    <div style="margin-bottom: 8px;"><strong>Shareable URL:</strong></div>
+                    <div style="background: #333; padding: 8px; border-radius: 4px; word-break: break-all; font-family: monospace; font-size: 11px;">${url.toString()}</div>
+                    <div style="margin-top: 10px; color: #aaa;">You can share this URL with others to connect to the same terminal session.</div>
+                    <button onclick="this.parentElement.remove()" style="margin-top: 10px; padding: 5px 10px; background: #555; color: white; border: none; border-radius: 3px; cursor: pointer;">Close</button>
+                `;
+                
+                document.body.appendChild(info);
+                
+                // 10秒后自动关闭
+                setTimeout(() => {
+                    if (info.parentElement) {
+                        info.remove();
+                    }
+                }, 10000);
             }
         }
 
