@@ -127,6 +127,19 @@ func statusDaemon(cfg *config.Config) {
 }
 
 func runForeground(cfg *config.Config) {
+	// Create daemon with token control (don't save to file for foreground mode)
+	d := daemon.NewWithTokenControl(cfg.PIDFile, cfg.Logging.Output, cfg.Server.Port, cfg, false)
+	
+	// Generate admin token
+	token, err := d.GenerateAdminToken()
+	if err != nil {
+		log.Fatalf("Failed to generate admin token: %v", err)
+	}
+	d.AdminToken = token
+	
+	// Output the admin token for debugging
+	d.OutputAdminToken()
+	
 	// Initialize all components
 	wsHub := websocket.NewHub()
 	eventBus := events.NewEventBus()
@@ -149,6 +162,7 @@ func runForeground(cfg *config.Config) {
 		EventBus:       eventBus,
 		LogStreamer:    logStreamer,
 		TerminalMgr:    terminalMgr,
+		AdminToken:     d.AdminToken,
 	})
 	
 	// Setup signal handling
@@ -659,11 +673,19 @@ func printLogsHelp() {
 
 // addAuthHeader 为HTTP请求添加认证头
 func addAuthHeader(req *http.Request, cfg *config.Config) error {
-	// 尝试从token文件读取admin token
-	d := daemon.New(cfg.PIDFile, cfg.Logging.Output, cfg.Server.Port, cfg)
-	token, err := d.GetAdminToken()
-	if err != nil {
-		return fmt.Errorf("failed to get admin token: %w", err)
+	var token string
+	
+	// 首先检查环境变量是否配置了admin token
+	if adminToken := os.Getenv("PROCMAN_ADMIN_TOKEN"); adminToken != "" {
+		token = adminToken
+	} else {
+		// 如果没有环境变量，尝试从token文件读取admin token
+		d := daemon.New(cfg.PIDFile, cfg.Logging.Output, cfg.Server.Port, cfg)
+		fileToken, err := d.GetAdminToken()
+		if err != nil {
+			return fmt.Errorf("failed to get admin token: %w", err)
+		}
+		token = fileToken
 	}
 	
 	// 添加Bearer token认证头

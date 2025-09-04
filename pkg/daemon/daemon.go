@@ -22,27 +22,41 @@ import (
 )
 
 type Daemon struct {
-	pidFile       string
-	logFile       string
-	port          int
-	config        *config.Config
-	procManager   *process.ProcessManager
-	procfile      *procfile.Procfile
-	workingDir    string
-	eventBus      *events.EventBus
-	wsHub         *websocket.Hub
-	logStreamer   *logstream.LogStreamer
-	terminalMgr   *terminal.TerminalManager
-	adminToken    string
+	pidFile          string
+	logFile          string
+	port             int
+	config           *config.Config
+	procManager      *process.ProcessManager
+	procfile         *procfile.Procfile
+	workingDir       string
+	eventBus         *events.EventBus
+	wsHub            *websocket.Hub
+	logStreamer      *logstream.LogStreamer
+	terminalMgr      *terminal.TerminalManager
+	AdminToken       string
+	saveTokenToFile  bool
 }
 
 func New(pidFile, logFile string, port int, config *config.Config) *Daemon {
 	return &Daemon{
-		pidFile:    pidFile,
-		logFile:    logFile,
-		port:       port,
-		config:     config,
-		workingDir: ".", // TODO: 从配置获取
+		pidFile:         pidFile,
+		logFile:         logFile,
+		port:            port,
+		config:          config,
+		workingDir:       ".", // TODO: 从配置获取
+		saveTokenToFile:  true, // 默认保存token到文件
+	}
+}
+
+// NewWithTokenControl 创建daemon实例并控制token是否保存到文件
+func NewWithTokenControl(pidFile, logFile string, port int, config *config.Config, saveTokenToFile bool) *Daemon {
+	return &Daemon{
+		pidFile:         pidFile,
+		logFile:         logFile,
+		port:            port,
+		config:          config,
+		workingDir:       ".", // TODO: 从配置获取
+		saveTokenToFile:  saveTokenToFile,
 	}
 }
 
@@ -171,13 +185,17 @@ func (d *Daemon) run() error {
 	}
 
 	// Generate and save admin token
-	token, err := d.generateAdminToken()
+	token, err := d.GenerateAdminToken()
 	if err != nil {
 		return fmt.Errorf("failed to generate admin token: %w", err)
 	}
-	d.adminToken = token
-	if err := d.saveAdminToken(token); err != nil {
-		return fmt.Errorf("failed to save admin token: %w", err)
+	d.AdminToken = token
+	
+	// Only save token to file if configured to do so
+	if d.saveTokenToFile {
+		if err := d.saveAdminToken(token); err != nil {
+			return fmt.Errorf("failed to save admin token: %w", err)
+		}
 	}
 
 	// Redirect output to log file
@@ -238,7 +256,7 @@ func (d *Daemon) run() error {
 		WebSocketHub:   d.wsHub,
 		LogStreamer:    d.logStreamer,
 		TerminalMgr:    d.terminalMgr,
-		AdminToken:     d.adminToken,
+		AdminToken:     d.AdminToken,
 	})
 
 	// Setup signal handling
@@ -333,14 +351,20 @@ func (d *Daemon) cleanup() {
 	os.Remove(d.pidFile)
 	
 	// Remove token file
-	if d.adminToken != "" {
+	if d.AdminToken != "" {
 		tokenFile := d.pidFile + ".token"
 		os.Remove(tokenFile)
 	}
 }
 
-// generateAdminToken 生成一个随机的admin token
-func (d *Daemon) generateAdminToken() (string, error) {
+// GenerateAdminToken 生成一个随机的admin token，如果配置了环境变量则使用环境变量的值
+func (d *Daemon) GenerateAdminToken() (string, error) {
+	// 检查环境变量是否配置了admin token
+	if adminToken := os.Getenv("PROCMAN_ADMIN_TOKEN"); adminToken != "" {
+		return adminToken, nil
+	}
+	
+	// 如果没有配置环境变量，则生成随机token
 	bytes := make([]byte, 32)
 	if _, err := rand.Read(bytes); err != nil {
 		return "", err
@@ -362,6 +386,18 @@ func (d *Daemon) GetAdminToken() (string, error) {
 		return "", err
 	}
 	return string(data), nil
+}
+
+// GetAdminTokenFromMemory 获取内存中的admin token（用于foreground模式）
+func (d *Daemon) GetAdminTokenFromMemory() string {
+	return d.AdminToken
+}
+
+// OutputAdminToken 输出admin token到标准输出（用于foreground模式）
+func (d *Daemon) OutputAdminToken() {
+	if d.AdminToken != "" {
+		fmt.Printf("Admin token: %s\n", d.AdminToken)
+	}
 }
 
 func isChild() bool {
