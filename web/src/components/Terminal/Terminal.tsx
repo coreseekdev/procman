@@ -1,21 +1,18 @@
 import { useEffect, useRef, useState, forwardRef, useImperativeHandle } from 'react';
 import { message } from 'antd';
 import { useWebSocket } from '@/contexts/WebSocketContext';
-import '@/styles/Terminal.css';
 
 interface TerminalComponentProps {
   sessionId: string;
   processId: string;
-  onClose?: () => void;
-  height?: string;
 }
 
-const TerminalComponent = forwardRef<any, TerminalComponentProps>(({ sessionId, processId, onClose, height = '400px' }, ref) => {
+const TerminalComponent = forwardRef<any, TerminalComponentProps>(({ sessionId, processId }, ref) => {
   const terminalRef = useRef<HTMLDivElement>(null);
   const [terminal, setTerminal] = useState<any>(null);
   const [fitAddon, setFitAddon] = useState<any>(null);
     const [isInitialized, setIsInitialized] = useState(false);
-  const { isConnected, subscribe, unsubscribe, send, onTerminal } = useWebSocket();
+  const { isConnected, subscribe, unsubscribe, send } = useWebSocket();
 
   // Initialize terminal
   useEffect(() => {
@@ -31,31 +28,11 @@ const TerminalComponent = forwardRef<any, TerminalComponentProps>(({ sessionId, 
         const term = new Terminal({
           cursorBlink: true,
           fontSize: 14,
-          fontFamily: '"Fira Code", "Consolas", "Monaco", monospace',
+          fontFamily: 'monospace',
           theme: {
             background: '#1e1e1e',
             foreground: '#d4d4d4',
-            cursor: '#d4d4d4',
-            black: '#000000',
-            red: '#cd3131',
-            green: '#0dbc79',
-            yellow: '#e5e510',
-            blue: '#2472c8',
-            magenta: '#bc3fbc',
-            cyan: '#11a8cd',
-            white: '#e5e5e5',
-            brightBlack: '#666666',
-            brightRed: '#f14c4c',
-            brightGreen: '#23d18b',
-            brightYellow: '#f5f543',
-            brightBlue: '#3b8eea',
-            brightMagenta: '#d670d6',
-            brightCyan: '#29b8db',
-            brightWhite: '#e5e5e5',
           },
-          allowTransparency: false,
-          convertEol: true,
-          scrollback: 1000,
         });
 
         const fit = new FitAddon();
@@ -68,12 +45,9 @@ const TerminalComponent = forwardRef<any, TerminalComponentProps>(({ sessionId, 
         term.loadAddon(webLinks);
         
         if (terminalRef.current) {
-          term.open(terminalRef.current);
-          // Wait for terminal to be fully rendered before fitting
-          setTimeout(() => {
-            fit.fit();
-          }, 100);
-        }
+        term.open(terminalRef.current);
+      }
+        fit.fit();
         
         // Handle resize
         const handleResize = () => {
@@ -84,14 +58,11 @@ const TerminalComponent = forwardRef<any, TerminalComponentProps>(({ sessionId, 
         
         window.addEventListener('resize', handleResize);
         
-        // Write welcome message after terminal is ready
-        setTimeout(() => {
-          term.writeln('\x1b[1;32mWelcome to Procman Terminal\x1b[0m');
-          term.writeln(`Session: ${sessionId}`);
-          term.writeln(`Process: ${processId}`);
-          term.writeln('');
-          term.focus();
-        }, 200);
+        // Write welcome message
+        term.writeln('\x1b[1;32mWelcome to Procman Terminal\x1b[0m');
+        term.writeln(`Session: ${sessionId}`);
+        term.writeln(`Process: ${processId}`);
+        term.writeln('');
         
         setIsInitialized(true);
         
@@ -124,7 +95,7 @@ const TerminalComponent = forwardRef<any, TerminalComponentProps>(({ sessionId, 
   useEffect(() => {
     if (!isInitialized || !isConnected || !terminal) return;
     
-    const handleTerminalMessage = (data: any) => {
+    const handleMessage = (data: any) => {
       if (data.session_id === sessionId && data.type === 'output') {
         // Write data to terminal
         terminal.write(data.data);
@@ -132,14 +103,12 @@ const TerminalComponent = forwardRef<any, TerminalComponentProps>(({ sessionId, 
     };
     
     // Set up WebSocket message handler
-    const unsubscribeTerminal = onTerminal(handleTerminalMessage);
     subscribe(`terminal:${sessionId}`);
     
     return () => {
       unsubscribe(`terminal:${sessionId}`);
-      unsubscribeTerminal();
     };
-  }, [sessionId, isInitialized, isConnected, terminal, subscribe, unsubscribe, onTerminal]);
+  }, [sessionId, isInitialized, isConnected, terminal, subscribe, unsubscribe]);
 
   // Handle terminal input
   useEffect(() => {
@@ -154,10 +123,10 @@ const TerminalComponent = forwardRef<any, TerminalComponentProps>(({ sessionId, 
       });
     };
     
-    const disposable = terminal.onData(handleData);
+    terminal.onData(handleData);
     
     return () => {
-      disposable.dispose();
+      terminal.offData(handleData);
     };
   }, [isInitialized, isConnected, terminal, sessionId, send]);
 
@@ -188,14 +157,13 @@ const TerminalComponent = forwardRef<any, TerminalComponentProps>(({ sessionId, 
   }));
 
   return (
-    <div className="terminal-container" style={{ height, width: '100%' }}>
+    <div style={{ height: '400px' }}>
       <div
         ref={terminalRef}
-        className="terminal-wrapper"
         style={{
           height: '100%',
-          width: '100%',
-          minHeight: '300px',
+          background: '#1e1e1e',
+          borderRadius: '4px',
         }}
       />
     </div>

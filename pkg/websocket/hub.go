@@ -27,8 +27,6 @@ const (
 	MessageTypeProcessUpdate MessageType = "process_update"
 	MessageTypeLogEntry     MessageType = "log_entry"
 	MessageTypeTerminal     MessageType = "terminal"
-	MessageTypeTerminalInput MessageType = "terminal_input"
-	MessageTypeTerminalResize MessageType = "terminal_resize"
 	MessageTypeError        MessageType = "error"
 	MessageTypePong         MessageType = "pong"
 )
@@ -47,7 +45,6 @@ type Client struct {
 	Send      chan []byte
 	manager   *Hub
 	subscribe map[string]bool // 订阅的主题
-	terminalManager interface{} // 终端管理器接口
 }
 
 // Hub WebSocket 中心
@@ -58,7 +55,6 @@ type Hub struct {
 	broadcast  chan *WebSocketMessage
 	topics     map[string]map[*Client]bool // 主题订阅
 	mu         sync.RWMutex
-	terminalManager interface{} // 终端管理器接口
 }
 
 // NewHub 创建新的 WebSocket 中心
@@ -165,11 +161,6 @@ func (h *Hub) SendToTopic(topic string, message *WebSocketMessage) {
 	h.broadcast <- message
 }
 
-// SetTerminalManager 设置终端管理器
-func (h *Hub) SetTerminalManager(tm interface{}) {
-	h.terminalManager = tm
-}
-
 // Serialize 序列化消息
 func (m *WebSocketMessage) Serialize() []byte {
 	data, _ := json.Marshal(m)
@@ -184,7 +175,6 @@ func NewClient(conn *websocket.Conn, manager *Hub) *Client {
 		Send:      make(chan []byte, 256),
 		manager:   manager,
 		subscribe: make(map[string]bool),
-		terminalManager: manager.terminalManager,
 	}
 }
 
@@ -263,80 +253,6 @@ func (c *Client) handleClientMessage(message []byte) {
 			Data:      map[string]interface{}{"timestamp": time.Now().Format(time.RFC3339)},
 		}
 		c.Send <- pong.Serialize()
-	case "terminal_input":
-		c.handleTerminalInput(msg)
-	case "terminal_resize":
-		c.handleTerminalResize(msg)
-	}
-}
-
-// handleTerminalInput 处理终端输入
-func (c *Client) handleTerminalInput(msg map[string]interface{}) {
-	if c.terminalManager == nil {
-		return
-	}
-
-	sessionID, ok := msg["session_id"].(string)
-	if !ok {
-		log.Printf("terminal_input: missing session_id")
-		return
-	}
-
-	data, ok := msg["data"].(string)
-	if !ok {
-		log.Printf("terminal_input: missing data")
-		return
-	}
-
-	// 使用类型断言调用终端管理器的方法
-	if tm, ok := c.terminalManager.(interface {
-		HandleTerminalMessage(string, []byte) error
-	}); ok {
-		inputMsg := map[string]interface{}{
-			"type": "input",
-			"data": data,
-		}
-		msgBytes, _ := json.Marshal(inputMsg)
-		if err := tm.HandleTerminalMessage(sessionID, msgBytes); err != nil {
-			log.Printf("Error handling terminal input: %v", err)
-		}
-	}
-}
-
-// handleTerminalResize 处理终端尺寸调整
-func (c *Client) handleTerminalResize(msg map[string]interface{}) {
-	if c.terminalManager == nil {
-		return
-	}
-
-	sessionID, ok := msg["session_id"].(string)
-	if !ok {
-		log.Printf("terminal_resize: missing session_id")
-		return
-	}
-
-	rows, rowsOk := msg["rows"].(float64)
-	cols, colsOk := msg["cols"].(float64)
-	if !rowsOk || !colsOk {
-		log.Printf("terminal_resize: missing rows or cols")
-		return
-	}
-
-	// 使用类型断言调用终端管理器的方法
-	if tm, ok := c.terminalManager.(interface {
-		HandleTerminalMessage(string, []byte) error
-	}); ok {
-		resizeMsg := map[string]interface{}{
-			"type": "resize",
-			"data": map[string]interface{}{
-				"rows": int(rows),
-				"cols": int(cols),
-			},
-		}
-		msgBytes, _ := json.Marshal(resizeMsg)
-		if err := tm.HandleTerminalMessage(sessionID, msgBytes); err != nil {
-			log.Printf("Error handling terminal resize: %v", err)
-		}
 	}
 }
 

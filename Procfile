@@ -1,0 +1,1 @@
+web: echo "Web process started" && while true; do echo "Log entry at $(date)"; sleep 2; done

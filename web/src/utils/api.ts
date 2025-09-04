@@ -84,24 +84,8 @@ class ApiClient {
 
   // Process management
   async getProcesses(): Promise<Process[]> {
-    try {
-      const response = await this.client.get<ProcessListResponse>('/processes');
-      // Handle different response formats
-      if (response.data && Array.isArray(response.data.processes)) {
-        return response.data.processes;
-      } else if (Array.isArray(response.data)) {
-        return response.data;
-      } else if (response.data && response.data.processes && typeof response.data.processes === 'object') {
-        // Convert processes object to array
-        return Object.values(response.data.processes);
-      } else {
-        console.warn('Unexpected processes response format:', response.data);
-        return [];
-      }
-    } catch (error) {
-      console.error('Failed to fetch processes:', error);
-      return [];
-    }
+    const response = await this.client.get<ProcessListResponse>('/processes');
+    return response.data.processes;
   }
 
   async getProcess(id: string): Promise<Process> {

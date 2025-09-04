@@ -1,7 +1,5 @@
 import React, { useState, useEffect } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
-import { AppProvider } from './contexts/AppContext';
-import { WebSocketProvider } from './contexts/WebSocketContext';
 import Login from './pages/Login';
 import Dashboard from './pages/Dashboard';
 import './App.css';
@@ -58,23 +56,19 @@ function App() {
   }
 
   return (
-    <AppProvider>
-      <WebSocketProvider>
-        <Router>
-          <div className="App">
-            {isAuthenticated ? (
-              <Routes>
-                <Route path="/" element={<Navigate to="/dashboard" replace />} />
-                <Route path="/dashboard" element={<Dashboard user={user} onLogout={handleLogout} />} />
-                <Route path="*" element={<Navigate to="/dashboard" replace />} />
-              </Routes>
-            ) : (
-              <Login onLogin={handleLogin} />
-            )}
-          </div>
-        </Router>
-      </WebSocketProvider>
-    </AppProvider>
+    <Router>
+      <div className="App">
+        {isAuthenticated ? (
+          <Routes>
+            <Route path="/" element={<Navigate to="/dashboard" replace />} />
+            <Route path="/dashboard" element={<Dashboard user={user} onLogout={handleLogout} />} />
+            <Route path="*" element={<Navigate to="/dashboard" replace />} />
+          </Routes>
+        ) : (
+          <Login onLogin={handleLogin} />
+        )}
+      </div>
+    </Router>
   );
 }
 
