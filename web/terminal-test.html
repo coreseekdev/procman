@@ -1,0 +1,580 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Procman Terminal</title>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@xterm/xterm/css/xterm.css" />
+    <style>
+        body {
+            margin: 0;
+            padding: 20px;
+            background: #2a2a2a;
+            font-family: monospace;
+        }
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+            background: #1a1a1a;
+            border-radius: 8px;
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.3);
+            overflow: hidden;
+        }
+        .header {
+            background: #333;
+            padding: 15px 20px;
+            border-bottom: 1px solid #555;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        .header h1 {
+            margin: 0;
+            color: #fff;
+            font-size: 18px;
+            font-weight: 500;
+        }
+        .header-controls {
+            display: flex;
+            align-items: center;
+            gap: 15px;
+        }
+        #theme-selector {
+            background: rgba(0, 0, 0, 0.6);
+            padding: 6px 10px;
+            border-radius: 4px;
+            border: 1px solid #555;
+        }
+        #theme-selector select {
+            background: transparent;
+            color: #fff;
+            border: none;
+            padding: 2px 6px;
+            border-radius: 3px;
+            font-size: 12px;
+            cursor: pointer;
+        }
+        #theme-selector select:focus {
+            outline: none;
+        }
+        #theme-selector select option {
+            background: #333;
+            color: #fff;
+        }
+        .terminal-container {
+            height: 600px;
+            position: relative;
+        }
+        #terminal {
+            width: 100%;
+            height: 100%;
+        }
+        .xterm {
+            height: 100% !important;
+            width: 100% !important;
+        }
+        .status-indicator {
+            position: absolute;
+            top: 15px;
+            right: 20px;
+            z-index: 100;
+        }
+        #status {
+            background: rgba(0, 0, 0, 0.7);
+            color: #00ff00;
+            padding: 5px 10px;
+            border-radius: 3px;
+            font-size: 12px;
+        }
+        #status.error {
+            color: #ff4444;
+        }
+        #status.connected {
+            color: #44ff44;
+        }
+        .resize-handle {
+            position: absolute;
+            bottom: 0;
+            right: 0;
+            width: 20px;
+            height: 20px;
+            cursor: se-resize;
+            background: linear-gradient(135deg, transparent 50%, #555 50%);
+            opacity: 0.5;
+            transition: opacity 0.2s;
+        }
+        .resize-handle:hover {
+            opacity: 1;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h1>Procman Terminal</h1>
+            <div class="header-controls">
+                <div id="theme-selector">
+                    <select id="theme-select">
+                        <option value="classic">Classic (Green)</option>
+                        <option value="solarized">Solarized</option>
+                        <option value="monokai">Monokai</option>
+                        <option value="dracula">Dracula</option>
+                        <option value="ocean">Ocean</option>
+                    </select>
+                </div>
+                <button id="session-info-btn" style="background: #555; color: white; border: none; padding: 6px 12px; border-radius: 4px; cursor: pointer; font-size: 12px;">Session Info</button>
+            </div>
+        </div>
+        <div class="terminal-container">
+            <div class="status-indicator">
+                <div id="status">Connecting...</div>
+            </div>
+            <div id="terminal"></div>
+            <div class="resize-handle" title="Drag to resize"></div>
+        </div>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/@xterm/xterm/lib/xterm.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@xterm/addon-fit/lib/addon-fit.js"></script>
+    <script>
+        // 终端主题配置
+        const terminalThemes = {
+            classic: {
+                background: '#1a1a1a',
+                foreground: '#00ff00',
+                cursor: '#00ff00',
+                selection: '#444444'
+            },
+            solarized: {
+                background: '#002b36',
+                foreground: '#839496',
+                cursor: '#93a1a1',
+                selection: '#073642'
+            },
+            monokai: {
+                background: '#272822',
+                foreground: '#f8f8f2',
+                cursor: '#f8f8f2',
+                selection: '#49483e'
+            },
+            dracula: {
+                background: '#282a36',
+                foreground: '#f8f8f2',
+                cursor: '#f8f8f2',
+                selection: '#44475a'
+            },
+            ocean: {
+                background: '#0b1416',
+                foreground: '#8b9dc3',
+                cursor: '#8b9dc3',
+                selection: '#1e2b2e'
+            }
+        };
+
+        class TerminalClient {
+            constructor() {
+                this.term = null;
+                this.ws = null;
+                this.fitAddon = null;
+                this.status = document.getElementById('status');
+                this.themeSelect = document.getElementById('theme-select');
+                this.reconnectAttempts = 0;
+                this.maxReconnectAttempts = 5;
+                this.currentTheme = 'classic';
+                this.isResizing = false;
+                
+                this.initTerminal();
+                this.initThemeSelector();
+                this.initResizeHandle();
+                this.initSessionInfoButton();
+                this.connect();
+            }
+
+            initTerminal() {
+                // 创建xterm实例，配置支持中文
+                this.term = new Terminal({
+                    cursorBlink: true,
+                    fontSize: 14,
+                    fontFamily: '"DejaVu Sans Mono", "Everson Mono", FreeMono, "Menlo", "Terminal", "Noto Sans Mono", "Source Han Code JP", monospace',
+                    theme: {
+                        background: '#1a1a1a',
+                        foreground: '#00ff00',
+                        cursor: '#00ff00',
+                        selection: '#444444'
+                    },
+                    rows: 24,
+                    cols: 80,
+                    // 启用 UTF-8 支持
+                    allowTransparency: false,
+                    convertEol: true,
+                    scrollback: 1000,
+                    // 启用字符集支持
+                    charset: 'utf-8'
+                });
+
+                // 加载fit插件
+                this.fitAddon = new FitAddon.FitAddon();
+                this.term.loadAddon(this.fitAddon);
+
+                // 挂载到DOM
+                this.term.open(document.getElementById('terminal'));
+                
+                // 调整大小
+                this.fitTerminal();
+
+                // 监听窗口大小变化
+                window.addEventListener('resize', () => {
+                    this.fitTerminal();
+                });
+
+                // 监听终端输入
+                this.term.onData((data) => {
+                    this.sendInput(data);
+                });
+
+                // 监听终端resize
+                this.term.onResize((size) => {
+                    this.sendResize(size.rows, size.cols);
+                });
+            }
+
+            initThemeSelector() {
+                // 从localStorage加载保存的主题
+                const savedTheme = localStorage.getItem('terminal_theme');
+                if (savedTheme && terminalThemes[savedTheme]) {
+                    this.currentTheme = savedTheme;
+                    this.themeSelect.value = savedTheme;
+                }
+
+                // 监听主题选择变化
+                this.themeSelect.addEventListener('change', (e) => {
+                    this.changeTheme(e.target.value);
+                });
+
+                // 应用当前主题
+                this.applyTheme(this.currentTheme);
+            }
+
+            changeTheme(themeName) {
+                if (terminalThemes[themeName]) {
+                    this.currentTheme = themeName;
+                    this.applyTheme(themeName);
+                    // 保存到localStorage
+                    localStorage.setItem('terminal_theme', themeName);
+                }
+            }
+
+            applyTheme(themeName) {
+                const theme = terminalThemes[themeName];
+                if (theme && this.term) {
+                    this.term.options.theme = theme;
+                    // 强制重新渲染
+                    this.term.refresh(0, this.term.rows - 1);
+                }
+            }
+
+            initResizeHandle() {
+                const resizeHandle = document.querySelector('.resize-handle');
+                const terminalContainer = document.querySelector('.terminal-container');
+                let startX, startY, startWidth, startHeight;
+
+                resizeHandle.addEventListener('mousedown', (e) => {
+                    this.isResizing = true;
+                    startX = e.clientX;
+                    startY = e.clientY;
+                    startWidth = terminalContainer.offsetWidth;
+                    startHeight = terminalContainer.offsetHeight;
+                    document.body.style.cursor = 'se-resize';
+                    document.body.style.userSelect = 'none';
+                    e.preventDefault();
+                });
+
+                document.addEventListener('mousemove', (e) => {
+                    if (!this.isResizing) return;
+                    
+                    const newWidth = Math.max(400, startWidth + e.clientX - startX);
+                    const newHeight = Math.max(300, startHeight + e.clientY - startY);
+                    
+                    terminalContainer.style.width = newWidth + 'px';
+                    terminalContainer.style.height = newHeight + 'px';
+                    
+                    // 重新调整终端大小
+                    setTimeout(() => {
+                        this.fitTerminal();
+                    }, 10);
+                });
+
+                document.addEventListener('mouseup', () => {
+                    if (this.isResizing) {
+                        this.isResizing = false;
+                        document.body.style.cursor = '';
+                        document.body.style.userSelect = '';
+                    }
+                });
+            }
+
+            initSessionInfoButton() {
+                const sessionInfoBtn = document.getElementById('session-info-btn');
+                if (sessionInfoBtn) {
+                    sessionInfoBtn.addEventListener('click', () => {
+                        this.showSessionInfo();
+                    });
+                }
+            }
+
+            fitTerminal() {
+                if (this.fitAddon) {
+                    this.fitAddon.fit();
+                }
+            }
+
+            connect() {
+                // 获取token
+                const token = this.getToken();
+                if (!token) {
+                    this.setStatus('Error: No admin token found', 'error');
+                    return;
+                }
+
+                // 获取或生成session_key
+                let sessionKey = this.getSessionKey();
+                
+                // 从当前页面URL构建WebSocket URL
+                const wsUrl = this.getWebSocketUrl(token, sessionKey);
+                this.ws = new WebSocket(wsUrl);
+
+                this.ws.onopen = () => {
+                    this.setStatus('Connected', 'connected');
+                    this.reconnectAttempts = 0;
+                    this.term.focus();
+                };
+
+                this.ws.onmessage = (event) => {
+                    this.handleMessage(event.data);
+                };
+
+                this.ws.onclose = () => {
+                    this.setStatus('Disconnected', 'error');
+                    this.handleReconnect();
+                };
+
+                this.ws.onerror = (error) => {
+                    this.setStatus('WebSocket error', 'error');
+                    console.error('WebSocket error:', error);
+                };
+            }
+
+            getToken() {
+                // 尝试从URL参数获取token
+                const urlParams = new URLSearchParams(window.location.search);
+                const token = urlParams.get('token');
+                if (token) return token;
+
+                // 尝试从localStorage获取
+                const storedToken = localStorage.getItem('procman_token');
+                if (storedToken) return storedToken;
+
+                // 如果没有token，提示用户输入
+                const userToken = prompt('Please enter admin token:');
+                if (userToken) {
+                    localStorage.setItem('procman_token', userToken);
+                    return userToken;
+                }
+
+                return null;
+            }
+
+            handleMessage(data) {
+                try {
+                    // 解析消息格式: [type][data]
+                    if (data.length > 0) {
+                        const messageType = data[0];
+                        const messageData = data.substring(1);
+                        
+                        switch (messageType) {
+                            case '1': // 输出
+                                try {
+                                    // 使用 TextDecoder 正确处理 UTF-8
+                                    const binaryData = atob(messageData);
+                                    const bytes = new Uint8Array(binaryData.length);
+                                    for (let i = 0; i < binaryData.length; i++) {
+                                        bytes[i] = binaryData.charCodeAt(i);
+                                    }
+                                    const decoder = new TextDecoder('utf-8', { fatal: false });
+                                    const decodedText = decoder.decode(bytes);
+                                    this.term.write(decodedText);
+                                } catch (decodeError) {
+                                    console.error('UTF-8 decode error:', decodeError);
+                                    // 回退到原始方法
+                                    try {
+                                        const decodedData = atob(messageData);
+                                        this.term.write(decodedData);
+                                    } catch (fallbackError) {
+                                        console.error('Fallback decode error:', fallbackError);
+                                        this.term.write(`\r\n[Decode Error]\r\n`);
+                                    }
+                                }
+                                break;
+                            case '2': // pong
+                                // 忽略pong响应
+                                break;
+                            case '3': // 窗口标题
+                                // 忽略窗口标题
+                                break;
+                            default:
+                                console.log('Unknown message type:', messageType, messageData);
+                        }
+                    }
+                } catch (error) {
+                    console.error('Error handling message:', error);
+                    this.term.write(`\r\nError: ${error}\r\n`);
+                }
+            }
+
+            sendInput(data) {
+                if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+                    // 发送格式: [type][data]
+                    // 使用 TextEncoder 确保正确编码 UTF-8
+                    try {
+                        const encoder = new TextEncoder();
+                        const encodedData = encoder.encode(data);
+                        const binaryString = String.fromCharCode.apply(null, encodedData);
+                        const message = '1' + btoa(binaryString);
+                        this.ws.send(message);
+                    } catch (encodeError) {
+                        console.error('UTF-8 encode error:', encodeError);
+                        // 回退到原始方法
+                        const message = '1' + btoa(data);
+                        this.ws.send(message);
+                    }
+                }
+            }
+
+            sendResize(rows, cols) {
+                if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+                    const resizeData = JSON.stringify({rows: rows, cols: cols});
+                    const message = '3' + btoa(resizeData);
+                    this.ws.send(message);
+                }
+            }
+
+            handleReconnect() {
+                if (this.reconnectAttempts < this.maxReconnectAttempts) {
+                    this.reconnectAttempts++;
+                    this.setStatus(`Reconnecting... (${this.reconnectAttempts}/${this.maxReconnectAttempts})`, 'error');
+                    setTimeout(() => {
+                        this.connect();
+                    }, 2000 * this.reconnectAttempts);
+                } else {
+                    this.setStatus('Connection failed', 'error');
+                }
+            }
+
+            getWebSocketUrl(token, sessionKey) {
+                // 从当前页面URL获取协议、主机和端口
+                const currentUrl = new URL(window.location.href);
+                
+                // 构建WebSocket URL
+                // 如果是https，使用wss协议；如果是http，使用ws协议
+                const wsProtocol = currentUrl.protocol === 'https:' ? 'wss:' : 'ws:';
+                const wsHost = currentUrl.hostname;
+                const wsPort = currentUrl.port || (currentUrl.protocol === 'https:' ? '443' : '80');
+                
+                // 构建完整的WebSocket URL
+                let wsUrl = `${wsProtocol}//${wsHost}`;
+                if (wsPort !== '80' && wsPort !== '443') {
+                    wsUrl += `:${wsPort}`;
+                }
+                wsUrl += `/terminal/ws`;
+                
+                // 添加查询参数
+                const params = new URLSearchParams();
+                params.set('token', token);
+                params.set('rows', this.term.rows);
+                params.set('cols', this.term.cols);
+                params.set('command', 'bash');
+                params.set('session_key', sessionKey);
+                
+                return `${wsUrl}?${params.toString()}`;
+            }
+
+            getSessionKey() {
+                // 尝试从URL参数获取session_key
+                const urlParams = new URLSearchParams(window.location.search);
+                const sessionKey = urlParams.get('session_key');
+                if (sessionKey) return sessionKey;
+
+                // 尝试从localStorage获取
+                const storedKey = localStorage.getItem('terminal_session_key');
+                if (storedKey) return storedKey;
+
+                // 生成新的session_key
+                const newKey = this.generateSessionKey();
+                localStorage.setItem('terminal_session_key', newKey);
+                return newKey;
+            }
+
+            generateSessionKey() {
+                const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+                let result = '';
+                for (let i = 0; i < 32; i++) {
+                    result += chars.charAt(Math.floor(Math.random() * chars.length));
+                }
+                return result;
+            }
+
+          setStatus(message, type = '') {
+                this.status.textContent = message;
+                this.status.className = type;
+            }
+
+            // 显示当前session_key信息
+            showSessionInfo() {
+                const sessionKey = this.getSessionKey();
+                const url = new URL(window.location.href);
+                url.searchParams.set('session_key', sessionKey);
+                
+                // 创建信息提示
+                const info = document.createElement('div');
+                info.style.cssText = `
+                    position: fixed;
+                    bottom: 20px;
+                    left: 50%;
+                    transform: translateX(-50%);
+                    background: rgba(0, 0, 0, 0.9);
+                    color: #fff;
+                    padding: 15px 20px;
+                    border-radius: 8px;
+                    font-size: 12px;
+                    z-index: 2000;
+                    max-width: 600px;
+                    border: 1px solid #555;
+                `;
+                
+                info.innerHTML = `
+                    <div style="margin-bottom: 10px;"><strong>Session Key Information</strong></div>
+                    <div style="margin-bottom: 8px;"><strong>Current Session Key:</strong> <code style="background: #333; padding: 2px 4px; border-radius: 3px;">${sessionKey}</code></div>
+                    <div style="margin-bottom: 8px;"><strong>Shareable URL:</strong></div>
+                    <div style="background: #333; padding: 8px; border-radius: 4px; word-break: break-all; font-family: monospace; font-size: 11px;">${url.toString()}</div>
+                    <div style="margin-top: 10px; color: #aaa;">You can share this URL with others to connect to the same terminal session.</div>
+                    <button onclick="this.parentElement.remove()" style="margin-top: 10px; padding: 5px 10px; background: #555; color: white; border: none; border-radius: 3px; cursor: pointer;">Close</button>
+                `;
+                
+                document.body.appendChild(info);
+                
+                // 10秒后自动关闭
+                setTimeout(() => {
+                    if (info.parentElement) {
+                        info.remove();
+                    }
+                }, 10000);
+            }
+        }
+
+        // 页面加载完成后启动终端
+        document.addEventListener('DOMContentLoaded', () => {
+            new TerminalClient();
+        });
+    </script>
+</body>
+</html>
