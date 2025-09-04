@@ -339,8 +339,8 @@
                 // 获取或生成session_key
                 let sessionKey = this.getSessionKey();
                 
-                // 连接WebSocket
-                const wsUrl = `ws://localhost:8080/terminal/ws?token=${token}&rows=${this.term.rows}&cols=${this.term.cols}&command=bash&session_key=${sessionKey}`;
+                // 从当前页面URL构建WebSocket URL
+                const wsUrl = this.getWebSocketUrl(token, sessionKey);
                 this.ws = new WebSocket(wsUrl);
 
                 this.ws.onopen = () => {
@@ -468,6 +468,34 @@
                 } else {
                     this.setStatus('Connection failed', 'error');
                 }
+            }
+
+            getWebSocketUrl(token, sessionKey) {
+                // 从当前页面URL获取协议、主机和端口
+                const currentUrl = new URL(window.location.href);
+                
+                // 构建WebSocket URL
+                // 如果是https，使用wss协议；如果是http，使用ws协议
+                const wsProtocol = currentUrl.protocol === 'https:' ? 'wss:' : 'ws:';
+                const wsHost = currentUrl.hostname;
+                const wsPort = currentUrl.port || (currentUrl.protocol === 'https:' ? '443' : '80');
+                
+                // 构建完整的WebSocket URL
+                let wsUrl = `${wsProtocol}//${wsHost}`;
+                if (wsPort !== '80' && wsPort !== '443') {
+                    wsUrl += `:${wsPort}`;
+                }
+                wsUrl += `/terminal/ws`;
+                
+                // 添加查询参数
+                const params = new URLSearchParams();
+                params.set('token', token);
+                params.set('rows', this.term.rows);
+                params.set('cols', this.term.cols);
+                params.set('command', 'bash');
+                params.set('session_key', sessionKey);
+                
+                return `${wsUrl}?${params.toString()}`;
             }
 
             getSessionKey() {
