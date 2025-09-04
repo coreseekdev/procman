@@ -38,16 +38,14 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
           name: 'web', 
           state: 'running', 
           pid: 1234, 
-          uptime: '2h 30m', 
           command: 'npm start',
           restartCount: 0,
-          startTime: new Date().toISOString()
+          startTime: new Date(Date.now() - 2.5 * 60 * 60 * 1000).toISOString() // 2.5 hours ago
         },
         { 
           id: 'api', 
           name: 'api', 
           state: 'stopped', 
-          uptime: '0s', 
           command: 'node server.js',
           restartCount: 2,
           startTime: new Date().toISOString()
@@ -56,7 +54,6 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
           id: 'worker', 
           name: 'worker', 
           state: 'failed', 
-          uptime: '0s', 
           command: 'python worker.py',
           restartCount: 5,
           startTime: new Date().toISOString(),

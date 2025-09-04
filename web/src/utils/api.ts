@@ -85,7 +85,13 @@ class ApiClient {
   // Process management
   async getProcesses(): Promise<Process[]> {
     const response = await this.client.get<ProcessListResponse>('/processes');
-    return response.data.processes;
+    // Convert processes object to array
+    const processesObj = response.data.processes;
+    if (Array.isArray(processesObj)) {
+      return processesObj;
+    }
+    // If processes is an object, convert to array
+    return Object.values(processesObj || {});
   }
 
   async getProcess(id: string): Promise<Process> {

@@ -284,25 +284,38 @@ func NewWebSocketTerminalHandler(tm *TerminalManager) *WebSocketTerminalHandler 
 
 // HandleWebSocket 处理WebSocket连接
 func (h *WebSocketTerminalHandler) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
-	// 从URL参数中获取认证token
-	token := r.URL.Query().Get("token")
+	// 从WebSocket子协议中获取认证token
+	var token string
+	subprotocols := r.Header.Get("Sec-WebSocket-Protocol")
+	if subprotocols != "" {
+		// 解析子协议: "token, actual_token_value"
+		parts := strings.Split(subprotocols, ", ")
+		if len(parts) == 2 && parts[0] == "token" {
+			token = parts[1]
+		}
+	}
+	
+	// 如果子协议中没有token，尝试从Authorization头获取
 	if token == "" {
-		// 从Authorization头获取
 		auth := r.Header.Get("Authorization")
 		if strings.HasPrefix(auth, "Bearer ") {
 			token = auth[7:]
 		}
 	}
 
-	// 这里应该验证token，暂时跳过
+	// 验证token是否存在
 	if token == "" {
 		h.logger.Printf("No token provided for WebSocket connection")
 		http.Error(w, "Unauthorized", http.StatusUnauthorized)
 		return
 	}
 
-	// 升级为WebSocket连接
-	conn, err := h.upgrader.Upgrade(w, r, nil)
+	// 升级为WebSocket连接，设置响应头以确认子协议
+	responseHeader := http.Header{}
+	if subprotocols != "" {
+		responseHeader.Set("Sec-WebSocket-Protocol", "token")
+	}
+	conn, err := h.upgrader.Upgrade(w, r, responseHeader)
 	if err != nil {
 		h.logger.Printf("Failed to upgrade to WebSocket: %v", err)
 		return

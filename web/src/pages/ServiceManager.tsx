@@ -66,7 +66,7 @@ const ServiceManager: React.FC = () => {
           newMetrics[proc.id] = {
             cpu: Math.random() * 100,
             memory: Math.random() * 1024,
-            uptime: proc.uptime ? formatUptime(typeof proc.uptime === 'number' ? Math.floor(proc.uptime / 1000000000) : parseInt(proc.uptime as any) / 1000000000) : '0d 0h 0m',
+            uptime: proc.startTime ? formatUptimeFromStartTime(proc.startTime) : '0d 0h 0m',
             restarts: proc.restartCount || 0
           };
         }
@@ -82,6 +82,21 @@ const ServiceManager: React.FC = () => {
     const hours = Math.floor((seconds % 86400) / 3600);
     const minutes = Math.floor((seconds % 3600) / 60);
     return `${days}d ${hours}h ${minutes}m`;
+  };
+
+  const formatUptimeFromStartTime = (startTime: string) => {
+    try {
+      const start = new Date(startTime);
+      const now = new Date();
+      const uptimeMs = now.getTime() - start.getTime();
+      
+      if (uptimeMs < 0) return '0d 0h 0m';
+      
+      const seconds = Math.floor(uptimeMs / 1000);
+      return formatUptime(seconds);
+    } catch {
+      return '0d 0h 0m';
+    }
   };
 
   const handleRefresh = async () => {

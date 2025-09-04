@@ -339,9 +339,11 @@
                 // 获取或生成session_key
                 let sessionKey = this.getSessionKey();
                 
-                // 从当前页面URL构建WebSocket URL
-                const wsUrl = this.getWebSocketUrl(token, sessionKey);
-                this.ws = new WebSocket(wsUrl);
+                // 从当前页面URL构建WebSocket URL (不包含token)
+                const wsUrl = this.getWebSocketUrl(sessionKey);
+                
+                // 创建WebSocket连接，通过子协议传递认证信息
+                this.ws = new WebSocket(wsUrl, ['token', token]);
 
                 this.ws.onopen = () => {
                     this.setStatus('Connected', 'connected');
@@ -365,12 +367,7 @@
             }
 
             getToken() {
-                // 尝试从URL参数获取token
-                const urlParams = new URLSearchParams(window.location.search);
-                const token = urlParams.get('token');
-                if (token) return token;
-
-                // 尝试从localStorage获取
+                // 优先从localStorage获取
                 const storedToken = localStorage.getItem('procman_token');
                 if (storedToken) return storedToken;
 
@@ -470,7 +467,7 @@
                 }
             }
 
-            getWebSocketUrl(token, sessionKey) {
+            getWebSocketUrl(sessionKey) {
                 // 从当前页面URL获取协议、主机和端口
                 const currentUrl = new URL(window.location.href);
                 
@@ -487,9 +484,8 @@
                 }
                 wsUrl += `/terminal/ws`;
                 
-                // 添加查询参数
+                // 添加查询参数 (不包含token)
                 const params = new URLSearchParams();
-                params.set('token', token);
                 params.set('rows', this.term.rows);
                 params.set('cols', this.term.cols);
                 params.set('command', 'bash');

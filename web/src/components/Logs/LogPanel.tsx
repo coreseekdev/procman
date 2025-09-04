@@ -47,28 +47,63 @@ const LogPanel: React.FC<LogPanelProps> = ({ processId }) => {
       const token = localStorage.getItem('auth_token');
       if (!token) return;
 
+      // EventSource doesn't support custom headers, so we need to use fetch with streaming
       const url = `http://localhost:8080/api/v1/processes/${processId}/logs?follow=true`;
-      const eventSource = new EventSource(url);
       
-      eventSource.onopen = () => {
-        setIsConnected(true);
-      };
+      const response = await fetch(url, {
+        headers: {
+          'Authorization': `Bearer ${token}`,
+          'Accept': 'text/event-stream',
+          'Cache-Control': 'no-cache'
+        }
+      });
 
-      eventSource.onmessage = (event) => {
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+      }
+
+      const reader = response.body?.getReader();
+      if (!reader) {
+        throw new Error('Failed to get response reader');
+      }
+
+      setIsConnected(true);
+      
+      const decoder = new TextDecoder();
+      let buffer = '';
+      
+      const processStream = async () => {
         try {
-          const logEntry: LogEntry = JSON.parse(event.data);
-          setLogs(prev => [...prev, logEntry]);
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            
+            buffer += decoder.decode(value, { stream: true });
+            const lines = buffer.split('\n');
+            buffer = lines.pop() || ''; // Keep incomplete line in buffer
+            
+            for (const line of lines) {
+              if (line.startsWith('data: ')) {
+                try {
+                  const data = line.slice(6); // Remove 'data: ' prefix
+                  const logEntry: LogEntry = JSON.parse(data);
+                  setLogs(prev => [...prev, logEntry]);
+                } catch (error) {
+                  console.error('Failed to parse log entry:', error, line);
+                }
+              }
+            }
+          }
         } catch (error) {
-          console.error('Failed to parse log entry:', error);
+          console.error('Stream processing error:', error);
+          setIsConnected(false);
         }
       };
-
-      eventSource.onerror = () => {
-        setIsConnected(false);
-        eventSource.close();
-      };
-
-      eventSourceRef.current = eventSource;
+      
+      processStream();
+      
+      // Store reader reference for cleanup
+      eventSourceRef.current = { close: () => reader.cancel() } as any;
     } catch (error) {
       console.error('Failed to connect to logs:', error);
       setIsConnected(false);

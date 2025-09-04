@@ -452,8 +452,7 @@ func (pm *ProcessManager) GetAllStatus() map[string]*ProcessStatus {
 			ExitCode:    process.ExitCode,
 			RestartCount: process.RestartCount,
 			StartTime:   process.StartTime,
-			EndTime:     process.EndTime,
-			Uptime:      time.Since(process.StartTime),
+			// Remove EndTime and Uptime - frontend will calculate uptime from StartTime
 		}
 		
 		status[id] = s

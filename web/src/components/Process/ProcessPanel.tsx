@@ -17,6 +17,33 @@ const ProcessPanel: React.FC<ProcessPanelProps> = ({
   onProcessSelect,
   selectedProcess
 }) => {
+  const formatUptime = (startTime: string) => {
+    try {
+      const start = new Date(startTime);
+      const now = new Date();
+      const uptimeMs = now.getTime() - start.getTime();
+      
+      if (uptimeMs < 0) return '0s';
+      
+      const seconds = Math.floor(uptimeMs / 1000);
+      const minutes = Math.floor(seconds / 60);
+      const hours = Math.floor(minutes / 60);
+      const days = Math.floor(hours / 24);
+      
+      if (days > 0) {
+        return `${days}d ${hours % 24}h`;
+      } else if (hours > 0) {
+        return `${hours}h ${minutes % 60}m`;
+      } else if (minutes > 0) {
+        return `${minutes}m ${seconds % 60}s`;
+      } else {
+        return `${seconds}s`;
+      }
+    } catch {
+      return '0s';
+    }
+  };
+
   const getStatusIcon = (state: string) => {
     switch (state) {
       case 'running':
@@ -25,8 +52,10 @@ const ProcessPanel: React.FC<ProcessPanelProps> = ({
         return <div className="status-indicator stopped"></div>;
       case 'failed':
         return <div className="status-indicator error"></div>;
-      case 'restarting':
-        return <div className="status-indicator restarting"></div>;
+      case 'stopping':
+        return <div className="status-indicator stopping"></div>;
+      case 'starting':
+        return <div className="status-indicator starting"></div>;
       default:
         return <div className="status-indicator unknown"></div>;
     }
@@ -40,10 +69,12 @@ const ProcessPanel: React.FC<ProcessPanelProps> = ({
         return 'Stopped';
       case 'failed':
         return 'Failed';
-      case 'restarting':
-        return 'Restarting';
+      case 'stopping':
+        return 'Stopping';
+      case 'starting':
+        return 'Starting';
       default:
-        return 'Unknown';
+        return state; // Use actual state from API
     }
   };
 
@@ -88,14 +119,27 @@ const ProcessPanel: React.FC<ProcessPanelProps> = ({
               {process.state === 'running' && (
                 <div className="process-details">
                   {process.pid && <span className="detail">PID: {process.pid}</span>}
-                  {process.uptime && <span className="detail">Uptime: {process.uptime}</span>}
+                  {process.startTime && <span className="detail">Uptime: {formatUptime(process.startTime)}</span>}
                   <span className="detail">Restarts: {process.restartCount}</span>
                 </div>
               )}
             </div>
             
             <div className="process-actions">
-              {process.state !== 'running' && (
+              {process.state === 'running' ? (
+                <button
+                  className="action-button stop"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onProcessAction(process.id, 'stop');
+                  }}
+                  title="Stop"
+                >
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
+                    <path d="M6 6h12v12H6z"/>
+                  </svg>
+                </button>
+              ) : (
                 <button
                   className="action-button start"
                   onClick={(e) => {
@@ -103,41 +147,12 @@ const ProcessPanel: React.FC<ProcessPanelProps> = ({
                     onProcessAction(process.id, 'start');
                   }}
                   title="Start"
+                  disabled={process.state === 'starting' || process.state === 'stopping'}
                 >
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
                     <path d="M8 5v14l11-7z"/>
                   </svg>
                 </button>
-              )}
-              
-              {process.state === 'running' && (
-                <>
-                  <button
-                    className="action-button stop"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onProcessAction(process.id, 'stop');
-                    }}
-                    title="Stop"
-                  >
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
-                      <path d="M6 6h12v12H6z"/>
-                    </svg>
-                  </button>
-                  
-                  <button
-                    className="action-button restart"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onProcessAction(process.id, 'restart');
-                    }}
-                    title="Restart"
-                  >
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
-                      <path d="M17.65 6.35C16.2 4.9 14.21 4 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08c-.82 2.33-3.04 4-5.65 4-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/>
-                    </svg>
-                  </button>
-                </>
               )}
             </div>
           </div>

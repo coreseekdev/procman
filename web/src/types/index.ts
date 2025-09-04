@@ -2,15 +2,13 @@
 export interface Process {
   id: string;
   name: string;
-  state: 'running' | 'stopped' | 'failed' | 'restarting';
+  state: 'running' | 'stopped' | 'failed' | 'starting' | 'stopping';
   pid?: number;
   port?: number;
-  uptime: string;
   command: string;
   exitCode?: number;
   restartCount: number;
   startTime: string;
-  endTime?: string;
   dependencies?: string[];
   env?: Record<string, string>;
 }
