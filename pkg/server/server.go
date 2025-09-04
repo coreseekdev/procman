@@ -105,6 +105,12 @@ func (s *Server) setupRoutes() {
 	// WebSocket 路由
 	s.engine.GET("/ws", s.handleWebSocket)
 	
+	// WebSocket 终端路由（无需认证，直接使用admin token）
+	if s.config.TerminalMgr != nil {
+		s.engine.GET("/terminal/ws", s.handleTerminalWebSocket)
+		s.engine.StaticFile("/terminal/", "./web/terminal-test.html")
+	}
+	
 	// API 路由和健康检查
 	s.engine.GET("/api/hello", s.handleHello)
 	s.engine.GET("/health", s.handleHealth)
@@ -343,4 +349,15 @@ func (s *Server) handleGetLogs(c *gin.Context) {
 // handleWebSocket 处理 WebSocket 连接
 func (s *Server) handleWebSocket(c *gin.Context) {
 	websocket.HandleWebSocket(s.config.WebSocketHub, c.Writer, c.Request)
+}
+
+// handleTerminalWebSocket 处理终端 WebSocket 连接
+func (s *Server) handleTerminalWebSocket(c *gin.Context) {
+	if s.config.TerminalMgr == nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Terminal manager not initialized"})
+		return
+	}
+	
+	wsTerminalHandler := terminal.NewWebSocketTerminalHandler(s.config.TerminalMgr)
+	wsTerminalHandler.HandleWebSocket(c.Writer, c.Request)
 }
