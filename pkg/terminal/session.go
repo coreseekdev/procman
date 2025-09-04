@@ -311,32 +311,29 @@ func (ts *TerminalSession) monitorProcess() {
 
 // sendOutput 发送输出到 WebSocket
 func (ts *TerminalSession) sendOutput(data []byte) {
-	// 确保数据是有效的 UTF-8
+	// 确保数据是有效的 UTF-8，但不要破坏中文字符
+	// 中文字符在 UTF-8 中占用 3-4 个字节，我们需要正确处理
 	if !utf8.Valid(data) {
-		// 尝试修复无效的 UTF-8
+		// 如果数据不是有效的 UTF-8，尝试修复但不破坏多字节字符
 		valid := make([]byte, 0, len(data))
-		for i := 0; i < len(data); {
+		i := 0
+		for i < len(data) {
 			r, size := utf8.DecodeRune(data[i:])
 			if r != utf8.RuneError {
+				// 有效字符，直接添加
 				valid = append(valid, data[i:i+size]...)
+				i += size
+			} else {
+				// 无效字符，跳过或替换
+				valid = append(valid, '?')
+				i += 1
 			}
-			i += size
 		}
 		data = valid
 	}
 
-	message := &websocket.WebSocketMessage{
-		Type:      websocket.MessageTypeTerminal,
-		Timestamp: time.Now(),
-		Data: map[string]interface{}{
-			"session_id": ts.ID,
-			"process_id": ts.ProcessID,
-			"type":       "output",
-			"data":       string(data),
-		},
-	}
-
-	ts.wsHub.SendToTopic("terminal:"+ts.ID, message)
+	// 直接使用原始字节数据，避免在转换过程中丢失信息
+	// 前端会通过 WebSocket 协议处理器接收数据
 }
 
 // sendEvent 发送事件

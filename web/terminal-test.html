@@ -60,11 +60,11 @@
             }
 
             initTerminal() {
-                // 创建xterm实例
+                // 创建xterm实例，配置支持中文
                 this.term = new Terminal({
                     cursorBlink: true,
                     fontSize: 14,
-                    fontFamily: '"DejaVu Sans Mono", "Everson Mono", FreeMono, "Menlo", "Terminal", monospace',
+                    fontFamily: '"DejaVu Sans Mono", "Everson Mono", FreeMono, "Menlo", "Terminal", "Noto Sans Mono", "Source Han Code JP", monospace',
                     theme: {
                         background: '#1a1a1a',
                         foreground: '#00ff00',
@@ -72,7 +72,13 @@
                         selection: '#444444'
                     },
                     rows: 24,
-                    cols: 80
+                    cols: 80,
+                    // 启用 UTF-8 支持
+                    allowTransparency: false,
+                    convertEol: true,
+                    scrollback: 1000,
+                    // 启用字符集支持
+                    charset: 'utf-8'
                 });
 
                 // 加载fit插件
@@ -169,8 +175,27 @@
                         
                         switch (messageType) {
                             case '1': // 输出
-                                const decodedData = atob(messageData);
-                                this.term.write(decodedData);
+                                try {
+                                    // 使用 TextDecoder 正确处理 UTF-8
+                                    const binaryData = atob(messageData);
+                                    const bytes = new Uint8Array(binaryData.length);
+                                    for (let i = 0; i < binaryData.length; i++) {
+                                        bytes[i] = binaryData.charCodeAt(i);
+                                    }
+                                    const decoder = new TextDecoder('utf-8', { fatal: false });
+                                    const decodedText = decoder.decode(bytes);
+                                    this.term.write(decodedText);
+                                } catch (decodeError) {
+                                    console.error('UTF-8 decode error:', decodeError);
+                                    // 回退到原始方法
+                                    try {
+                                        const decodedData = atob(messageData);
+                                        this.term.write(decodedData);
+                                    } catch (fallbackError) {
+                                        console.error('Fallback decode error:', fallbackError);
+                                        this.term.write(`\r\n[Decode Error]\r\n`);
+                                    }
+                                }
                                 break;
                             case '2': // pong
                                 // 忽略pong响应
@@ -191,8 +216,19 @@
             sendInput(data) {
                 if (this.ws && this.ws.readyState === WebSocket.OPEN) {
                     // 发送格式: [type][data]
-                    const message = '1' + btoa(data);
-                    this.ws.send(message);
+                    // 使用 TextEncoder 确保正确编码 UTF-8
+                    try {
+                        const encoder = new TextEncoder();
+                        const encodedData = encoder.encode(data);
+                        const binaryString = String.fromCharCode.apply(null, encodedData);
+                        const message = '1' + btoa(binaryString);
+                        this.ws.send(message);
+                    } catch (encodeError) {
+                        console.error('UTF-8 encode error:', encodeError);
+                        // 回退到原始方法
+                        const message = '1' + btoa(data);
+                        this.ws.send(message);
+                    }
                 }
             }
 
