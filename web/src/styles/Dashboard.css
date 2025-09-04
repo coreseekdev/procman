@@ -1,0 +1,33 @@
+.dashboard {
+  display: grid;
+  grid-template-columns: 48px 1fr;
+  gap: 1px;
+  height: 100vh;
+  overflow: hidden;
+  background: var(--layout-bg-color, #cccccc);
+}
+
+.dashboard-content {
+  position: relative;
+  z-index: 2;
+  overflow: hidden;
+  background: var(--primary-bg-color, #ffffff);
+}
+
+.dashboard-main {
+  display: grid;
+  grid-template-columns: 320px 1fr;
+  height: 100vh;
+  gap: 1px;
+  background: var(--layout-bg-color, #cccccc);
+}
+
+.loading-screen {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100vh;
+  font-size: 16px;
+  color: var(--primary-color, #000000);
+  background: var(--primary-bg-color, #ffffff);
+}

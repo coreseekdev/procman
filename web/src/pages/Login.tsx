@@ -4,7 +4,7 @@ import { UserOutlined, LockOutlined } from '@ant-design/icons';
 import { api } from '@/utils/api';
 
 interface LoginProps {
-  onLogin: () => void;
+  onLogin: (userData: any, token: string) => void;
 }
 
 const Login: React.FC<LoginProps> = ({ onLogin }) => {
@@ -26,7 +26,7 @@ const Login: React.FC<LoginProps> = ({ onLogin }) => {
       window.dispatchEvent(new Event('authChange'));
       
       message.success('Login successful');
-      onLogin();
+      onLogin(response.user, response.token);
     } catch (error: any) {
       message.error(error.response?.data?.error || 'Login failed');
     } finally {

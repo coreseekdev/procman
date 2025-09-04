@@ -1,24 +1,12 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
-import { Layout, message } from 'antd';
-import { AppProvider } from './contexts/AppContext';
-import { WebSocketProvider } from './contexts/WebSocketContext';
-import MainLayout from './components/Layout/MainLayout';
-import Dashboard from './pages/Dashboard';
-import Processes from './pages/Processes';
-import ServiceManager from './pages/ServiceManager';
-import Terminal from './pages/Terminal';
-import TerminalTabs from './pages/TerminalTabs';
-import Logs from './pages/Logs';
-import Settings from './pages/Settings';
-import UserManagement from './pages/UserManagement';
 import Login from './pages/Login';
+import Dashboard from './pages/Dashboard';
 import './App.css';
 
-const { Content } = Layout;
-
-const App: React.FC = () => {
-  const [isAuthenticated, setIsAuthenticated] = useState(false);
+function App() {
+  const [isAuthenticated, setIsAuthenticated] = useState<boolean | null>(null);
+  const [user, setUser] = useState<any>(null);
 
   useEffect(() => {
     // Check if user is authenticated
@@ -32,6 +20,7 @@ const App: React.FC = () => {
           const response = await api.login('admin', 'password');
           localStorage.setItem('auth_token', response.token);
           localStorage.setItem('user', JSON.stringify(response.user));
+          setUser(response.user);
           setIsAuthenticated(true);
         } catch (error) {
           console.log('Auto-login failed, showing login page');
@@ -40,51 +29,47 @@ const App: React.FC = () => {
       };
       autoLogin();
     } else {
+      const userData = localStorage.getItem('user');
+      if (userData) {
+        setUser(JSON.parse(userData));
+      }
       setIsAuthenticated(true);
     }
   }, []);
 
+  const handleLogin = (userData: any, token: string) => {
+    localStorage.setItem('auth_token', token);
+    localStorage.setItem('user', JSON.stringify(userData));
+    setUser(userData);
+    setIsAuthenticated(true);
+  };
+
+  const handleLogout = () => {
+    localStorage.removeItem('auth_token');
+    localStorage.removeItem('user');
+    setUser(null);
+    setIsAuthenticated(false);
+  };
+
+  if (isAuthenticated === null) {
+    return <div className="loading-screen">Loading...</div>;
+  }
+
   return (
-    <AppProvider>
-      <WebSocketProvider>
-        <Router>
+    <Router>
+      <div className="App">
+        {isAuthenticated ? (
           <Routes>
-            <Route 
-              path="/login" 
-              element={
-                isAuthenticated ? 
-                <Navigate to="/dashboard" replace /> : 
-                <Login onLogin={() => setIsAuthenticated(true)} />
-              } 
-            />
-            <Route
-              path="/*"
-              element={
-                isAuthenticated ? (
-                  <MainLayout>
-                    <Content style={{ margin: '16px', padding: 24, minHeight: 280 }}>
-                      <Routes>
-                        <Route path="/dashboard" element={<Dashboard />} />
-                        <Route path="/processes" element={<Processes />} />
-                        <Route path="/services" element={<ServiceManager />} />
-                        <Route path="/terminal" element={<TerminalTabs />} />
-                        <Route path="/logs" element={<Logs />} />
-                        <Route path="/users" element={<UserManagement />} />
-                        <Route path="/settings" element={<Settings />} />
-                        <Route path="/" element={<Navigate to="/dashboard" replace />} />
-                      </Routes>
-                    </Content>
-                  </MainLayout>
-                ) : (
-                  <Navigate to="/login" replace />
-                )
-              }
-            />
+            <Route path="/" element={<Navigate to="/dashboard" replace />} />
+            <Route path="/dashboard" element={<Dashboard user={user} onLogout={handleLogout} />} />
+            <Route path="*" element={<Navigate to="/dashboard" replace />} />
           </Routes>
-        </Router>
-      </WebSocketProvider>
-    </AppProvider>
+        ) : (
+          <Login onLogin={handleLogin} />
+        )}
+      </div>
+    </Router>
   );
-};
+}
 
 export default App;
