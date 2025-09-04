@@ -65,11 +65,15 @@ func NewTerminalProtocol(session *TerminalSession, conn *wslib.Conn) *TerminalPr
 func (tp *TerminalProtocol) HandleConnection() {
 	defer func() {
 		tp.conn.Close()
-		tp.session.Stop()
+		// 不停止session，只分离WebSocket连接
+		tp.session.DetachWebSocket()
 	}()
 
 	// 发送初始化消息
 	tp.sendInitializeMessage()
+
+	// 发送缓冲的输出
+	tp.sendBufferedOutput()
 
 	// 启动读取goroutine
 	go tp.readFromTerminal()
@@ -85,6 +89,14 @@ func (tp *TerminalProtocol) sendInitializeMessage() {
 	
 	// 发送终端大小
 	tp.sendResize(tp.session.Rows, tp.session.Cols)
+}
+
+// sendBufferedOutput 发送缓冲的输出
+func (tp *TerminalProtocol) sendBufferedOutput() {
+	bufferedOutput := tp.session.GetBufferedOutput()
+	for _, data := range bufferedOutput {
+		tp.sendOutput(data)
+	}
 }
 
 // readFromTerminal 从终端读取数据并发送到WebSocket
@@ -285,17 +297,48 @@ func (h *WebSocketTerminalHandler) HandleWebSocket(w http.ResponseWriter, r *htt
 		command = "bash" // 默认使用bash
 	}
 
-	// 创建终端会话
-	session, err := h.terminalMgr.CreateSession(
-		"websocket-"+conn.RemoteAddr().String(),
-		command,
-		[]string{},
-		rows,
-		cols,
-	)
-	if err != nil {
-		h.logger.Printf("Failed to create terminal session: %v", err)
-		return
+	// 获取session key
+	sessionKey := query.Get("session_key")
+	
+	var session *TerminalSession
+
+	// 如果有session key，尝试恢复现有会话
+	if sessionKey != "" {
+		var sessionErr error
+		session, sessionErr = h.terminalMgr.GetSessionByKey(sessionKey)
+		if sessionErr == nil && session.IsAlive() {
+			// 恢复现有会话
+			h.logger.Printf("Restoring existing session with key: %s", sessionKey)
+			session.ReattachWebSocket()
+		} else {
+			// 创建新会话
+			session, sessionErr = h.terminalMgr.CreateSessionWithKey(
+				"websocket-"+conn.RemoteAddr().String(),
+				command,
+				[]string{},
+				rows,
+				cols,
+				sessionKey,
+			)
+			if sessionErr != nil {
+				h.logger.Printf("Failed to create terminal session: %v", sessionErr)
+				return
+			}
+		}
+	} else {
+		// 没有session key，创建普通会话
+		var sessionErr error
+		session, sessionErr = h.terminalMgr.CreateSession(
+			"websocket-"+conn.RemoteAddr().String(),
+			command,
+			[]string{},
+			rows,
+			cols,
+		)
+		if sessionErr != nil {
+			h.logger.Printf("Failed to create terminal session: %v", sessionErr)
+			return
+		}
 	}
 
 	// 创建协议处理器
@@ -304,7 +347,11 @@ func (h *WebSocketTerminalHandler) HandleWebSocket(w http.ResponseWriter, r *htt
 	// 处理连接
 	protocol.HandleConnection()
 
-	// 清理
-	h.terminalMgr.CloseSession(session.ID)
-	h.logger.Printf("WebSocket terminal session closed: %s", session.ID)
+	// 只有在没有session key的情况下才关闭会话
+	if sessionKey == "" {
+		h.terminalMgr.CloseSession(session.ID)
+		h.logger.Printf("WebSocket terminal session closed: %s", session.ID)
+	} else {
+		h.logger.Printf("WebSocket terminal session detached (session preserved): %s", session.ID)
+	}
 }

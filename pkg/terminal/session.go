@@ -2,6 +2,8 @@ package terminal
 
 import (
 	"bufio"
+	"container/list"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -20,6 +22,7 @@ import (
 // TerminalSession 终端会话
 type TerminalSession struct {
 	ID           string
+	SessionKey   string
 	ProcessID    string
 	WorkingDir   string
 	Command      string
@@ -39,6 +42,57 @@ type TerminalSession struct {
 	isActive     bool
 	createdTime  time.Time
 	lastActivity time.Time
+	outputBuffer *OutputBuffer
+	inputCtx     context.Context
+	inputCancel  context.CancelFunc
+}
+
+// OutputBuffer 输出缓冲区
+type OutputBuffer struct {
+	mu     sync.Mutex
+	buffer *list.List
+	limit  int
+}
+
+// NewOutputBuffer 创建新的输出缓冲区
+func NewOutputBuffer(limit int) *OutputBuffer {
+	return &OutputBuffer{
+		buffer: list.New(),
+		limit:  limit,
+	}
+}
+
+// Write 写入数据到缓冲区
+func (ob *OutputBuffer) Write(data []byte) {
+	ob.mu.Lock()
+	defer ob.mu.Unlock()
+
+	// 添加新数据
+	ob.buffer.PushBack(data)
+
+	// 如果超过限制，移除最旧的数据
+	for ob.buffer.Len() > 0 && ob.buffer.Len() > ob.limit {
+		ob.buffer.Remove(ob.buffer.Front())
+	}
+}
+
+// ReadAll 读取所有数据
+func (ob *OutputBuffer) ReadAll() [][]byte {
+	ob.mu.Lock()
+	defer ob.mu.Unlock()
+
+	var result [][]byte
+	for elem := ob.buffer.Front(); elem != nil; elem = elem.Next() {
+		result = append(result, elem.Value.([]byte))
+	}
+	return result
+}
+
+// Clear 清空缓冲区
+func (ob *OutputBuffer) Clear() {
+	ob.mu.Lock()
+	defer ob.mu.Unlock()
+	ob.buffer.Init()
 }
 
 // TerminalSize 终端尺寸
@@ -55,24 +109,30 @@ type TerminalMessage struct {
 }
 
 // NewTerminalSession 创建新的终端会话
-func NewTerminalSession(processID, workingDir, command string, env []string, rows, cols int, eventBus *events.EventBus, wsHub *websocket.Hub) *TerminalSession {
+func NewTerminalSession(processID, workingDir, command string, env []string, rows, cols int, eventBus *events.EventBus, wsHub *websocket.Hub, sessionKey string) *TerminalSession {
+	inputCtx, inputCancel := context.WithCancel(context.Background())
+	
 	return &TerminalSession{
-		ID:          generateSessionID(),
-		ProcessID:   processID,
-		WorkingDir:  workingDir,
-		Command:     command,
-		Env:         env,
-		Rows:        rows,
-		Cols:        cols,
-		outputChan:  make(chan []byte, 1024),
-		inputChan:   make(chan []byte, 1024),
-		resizeChan:  make(chan TerminalSize, 10),
-		doneChan:    make(chan struct{}),
-		logger:      logrus.New(),
-		eventBus:    eventBus,
-		wsHub:       wsHub,
-		isActive:    false,
-		createdTime: time.Now(),
+		ID:           generateSessionID(),
+		SessionKey:   sessionKey,
+		ProcessID:    processID,
+		WorkingDir:   workingDir,
+		Command:      command,
+		Env:          env,
+		Rows:         rows,
+		Cols:         cols,
+		outputChan:   make(chan []byte, 1024),
+		inputChan:    make(chan []byte, 1024),
+		resizeChan:   make(chan TerminalSize, 10),
+		doneChan:     make(chan struct{}),
+		logger:       logrus.New(),
+		eventBus:     eventBus,
+		wsHub:        wsHub,
+		isActive:     false,
+		createdTime:  time.Now(),
+		outputBuffer: NewOutputBuffer(128 * 1024), // 128K buffer
+		inputCtx:     inputCtx,
+		inputCancel:  inputCancel,
 	}
 }
 
@@ -110,7 +170,7 @@ func (ts *TerminalSession) Start() error {
 
 	// 启动 goroutines
 	go ts.readOutput()
-	go ts.processInput()
+	go ts.processInputWithContext()
 	go ts.monitorProcess()
 
 	// 发送启动事件
@@ -135,6 +195,11 @@ func (ts *TerminalSession) Stop() error {
 
 	if !ts.isActive {
 		return nil
+	}
+
+	// 取消输入处理goroutine
+	if ts.inputCancel != nil {
+		ts.inputCancel()
 	}
 
 	// 发送停止信号
@@ -248,6 +313,9 @@ func (ts *TerminalSession) readOutput() {
 			data := make([]byte, n)
 			copy(data, buffer[:n])
 
+			// 写入输出缓冲区
+			ts.outputBuffer.Write(data)
+
 			// 发送到输出通道
 			select {
 			case ts.outputChan <- data:
@@ -279,6 +347,32 @@ func (ts *TerminalSession) processInput() {
 				ts.logger.Errorf("Failed to resize pty: %v", err)
 			}
 
+		case <-ts.doneChan:
+			return
+		}
+	}
+}
+
+// processInputWithContext 使用上下文处理输入
+func (ts *TerminalSession) processInputWithContext() {
+	for {
+		select {
+		case data := <-ts.inputChan:
+			if _, err := ts.pty.Write(data); err != nil {
+				ts.logger.Errorf("Error writing to pty: %v", err)
+				return
+			}
+
+		case size := <-ts.resizeChan:
+			if err := pty.Setsize(ts.pty, &pty.Winsize{
+				Rows: size.Rows,
+				Cols: size.Cols,
+			}); err != nil {
+				ts.logger.Errorf("Failed to resize pty: %v", err)
+			}
+
+		case <-ts.inputCtx.Done():
+			return
 		case <-ts.doneChan:
 			return
 		}
@@ -350,6 +444,48 @@ func (ts *TerminalSession) sendEvent(eventType string, data map[string]interface
 	ts.eventBus.Publish(event)
 }
 
+// DetachWebSocket 分离WebSocket连接但保持PTY运行
+func (ts *TerminalSession) DetachWebSocket() {
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	
+	// 取消输入处理goroutine
+	if ts.inputCancel != nil {
+		ts.inputCancel()
+	}
+	
+	// 创建新的上下文用于后续恢复
+	inputCtx, inputCancel := context.WithCancel(context.Background())
+	ts.inputCtx = inputCtx
+	ts.inputCancel = inputCancel
+	
+	ts.logger.Infof("Terminal session %s detached from WebSocket", ts.ID)
+}
+
+// ReattachWebSocket 重新附加WebSocket连接
+func (ts *TerminalSession) ReattachWebSocket() {
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	
+	// 重新启动输入处理goroutine
+	go ts.processInputWithContext()
+	
+	ts.logger.Infof("Terminal session %s reattached to WebSocket", ts.ID)
+}
+
+// GetBufferedOutput 获取缓冲的输出
+func (ts *TerminalSession) GetBufferedOutput() [][]byte {
+	return ts.outputBuffer.ReadAll()
+}
+
+// IsAlive 检查会话是否存活
+func (ts *TerminalSession) IsAlive() bool {
+	ts.mu.RLock()
+	defer ts.mu.RUnlock()
+	
+	return ts.isActive && ts.cmd != nil && ts.cmd.Process != nil
+}
+
 // generateSessionID 生成会话 ID
 func generateSessionID() string {
 	return "term_" + time.Now().Format("20060102150405") + "_" + 
@@ -358,27 +494,34 @@ func generateSessionID() string {
 
 // TerminalManager 终端管理器
 type TerminalManager struct {
-	sessions   map[string]*TerminalSession
-	mu         sync.RWMutex
-	logger     *logrus.Logger
-	eventBus   *events.EventBus
-	wsHub      *websocket.Hub
-	workingDir string
+	sessions     map[string]*TerminalSession
+	sessionsByKey map[string]*TerminalSession
+	mu           sync.RWMutex
+	logger       *logrus.Logger
+	eventBus     *events.EventBus
+	wsHub        *websocket.Hub
+	workingDir   string
 }
 
 // NewTerminalManager 创建新的终端管理器
 func NewTerminalManager(workingDir string, eventBus *events.EventBus, wsHub *websocket.Hub) *TerminalManager {
 	return &TerminalManager{
-		sessions:   make(map[string]*TerminalSession),
-		logger:     logrus.New(),
-		eventBus:   eventBus,
-		wsHub:      wsHub,
-		workingDir: workingDir,
+		sessions:     make(map[string]*TerminalSession),
+		sessionsByKey: make(map[string]*TerminalSession),
+		logger:       logrus.New(),
+		eventBus:     eventBus,
+		wsHub:        wsHub,
+		workingDir:   workingDir,
 	}
 }
 
 // CreateSession 创建新的终端会话
 func (tm *TerminalManager) CreateSession(processID, command string, env []string, rows, cols int) (*TerminalSession, error) {
+	return tm.CreateSessionWithKey(processID, command, env, rows, cols, "")
+}
+
+// CreateSessionWithKey 创建带有session key的终端会话
+func (tm *TerminalManager) CreateSessionWithKey(processID, command string, env []string, rows, cols int, sessionKey string) (*TerminalSession, error) {
 	session := NewTerminalSession(
 		processID,
 		tm.workingDir,
@@ -388,6 +531,7 @@ func (tm *TerminalManager) CreateSession(processID, command string, env []string
 		cols,
 		tm.eventBus,
 		tm.wsHub,
+		sessionKey,
 	)
 
 	if err := session.Start(); err != nil {
@@ -396,10 +540,54 @@ func (tm *TerminalManager) CreateSession(processID, command string, env []string
 
 	tm.mu.Lock()
 	tm.sessions[session.ID] = session
+	if sessionKey != "" {
+		tm.sessionsByKey[sessionKey] = session
+	}
 	tm.mu.Unlock()
 
-	tm.logger.Infof("Created terminal session %s for process %s", session.ID, processID)
+	tm.logger.Infof("Created terminal session %s with key %s for process %s", session.ID, sessionKey, processID)
 	return session, nil
+}
+
+// GetSessionByKey 根据session key获取会话
+func (tm *TerminalManager) GetSessionByKey(sessionKey string) (*TerminalSession, error) {
+	tm.mu.RLock()
+	defer tm.mu.RUnlock()
+
+	session, exists := tm.sessionsByKey[sessionKey]
+	if !exists {
+		return nil, fmt.Errorf("session not found for key: %s", sessionKey)
+	}
+
+	return session, nil
+}
+
+// DetachSession 分离会话的WebSocket连接
+func (tm *TerminalManager) DetachSession(sessionID string) error {
+	tm.mu.RLock()
+	session, exists := tm.sessions[sessionID]
+	tm.mu.RUnlock()
+
+	if !exists {
+		return fmt.Errorf("session not found: %s", sessionID)
+	}
+
+	session.DetachWebSocket()
+	return nil
+}
+
+// ReattachSession 重新附加会话的WebSocket连接
+func (tm *TerminalManager) ReattachSession(sessionID string) error {
+	tm.mu.RLock()
+	session, exists := tm.sessions[sessionID]
+	tm.mu.RUnlock()
+
+	if !exists {
+		return fmt.Errorf("session not found: %s", sessionID)
+	}
+
+	session.ReattachWebSocket()
+	return nil
 }
 
 // GetSession 获取终端会话
@@ -458,7 +646,10 @@ func (tm *TerminalManager) CloseSession(sessionID string) error {
 	}
 
 	delete(tm.sessions, sessionID)
-	tm.logger.Infof("Closed terminal session %s", sessionID)
+	if session.SessionKey != "" {
+		delete(tm.sessionsByKey, session.SessionKey)
+	}
+	tm.logger.Infof("Closed terminal session %s with key %s", sessionID, session.SessionKey)
 	return nil
 }
 
