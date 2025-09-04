@@ -402,7 +402,12 @@
                                     }
                                     const decoder = new TextDecoder('utf-8', { fatal: false });
                                     const decodedText = decoder.decode(bytes);
-                                    this.term.write(decodedText);
+                                    
+                                    // 处理 vim 8.1+ 的光标属性序列
+                                    const processedText = this.processCursorSequences(decodedText);
+                                    if (processedText) {
+                                        this.term.write(processedText);
+                                    }
                                 } catch (decodeError) {
                                     console.error('UTF-8 decode error:', decodeError);
                                     // 回退到原始方法
@@ -455,6 +460,70 @@
                     const resizeData = JSON.stringify({rows: rows, cols: cols});
                     const message = '3' + btoa(resizeData);
                     this.ws.send(message);
+                }
+            }
+
+            processCursorSequences(text) {
+                // 检查是否包含 vim 8.1+ 的光标属性序列
+                // 序列模式：2RR0;276;0c10;rgb:0000/ffff/000011;rgb:1a1a/1a1a/1a1a12;2$y
+                const cursorSequenceRegex = /2RR0;(\d+);(\d+)c(\d+);rgb:([^;]+);rgb:([^;]+);2\$y/g;
+                
+                if (cursorSequenceRegex.test(text)) {
+                    console.log('Found vim cursor sequence, processing...');
+                    
+                    // 提取序列信息并设置cursor
+                    const processedText = text.replace(cursorSequenceRegex, (match, row, col, style, fgColor, bgColor) => {
+                        console.log('Cursor sequence detected:', { row, col, style, fgColor, bgColor });
+                        
+                        // 解析位置信息 (转换为0-based)
+                        const cursorRow = parseInt(row) - 1;
+                        const cursorCol = parseInt(col) - 1;
+                        
+                        // 解析颜色
+                        const foregroundColor = this.parseRgbColor(fgColor);
+                        const backgroundColor = this.parseRgbColor(bgColor);
+                        
+                        // 设置cursor样式和位置
+                        this.applyCursorSettings(cursorRow, cursorCol, foregroundColor, backgroundColor);
+                        
+                        // 返回空字符串，移除序列
+                        return '';
+                    });
+                    
+                    return processedText;
+                }
+                
+                // 没有找到cursor序列，返回原文本
+                return text;
+            }
+            
+            parseRgbColor(rgbStr) {
+                // 解析 rgb:0000/ffff/000011 格式
+                const match = rgbStr.match(/rgb:([0-9a-fA-F]+)\/([0-9a-fA-F]+)\/([0-9a-fA-F]+)/);
+                if (match) {
+                    const r = parseInt(match[1], 16);
+                    const g = parseInt(match[2], 16);
+                    const b = parseInt(match[3], 16);
+                    return `rgb(${r}, ${g}, ${b})`;
+                }
+                return null;
+            }
+            
+            applyCursorSettings(row, col, fgColor, bgColor) {
+                try {
+                    // 设置cursor颜色（如果支持）
+                    if (this.term.options.theme && fgColor) {
+                        this.term.options.theme.cursor = fgColor;
+                    }
+                    
+                    // 移动cursor到指定位置
+                    // 使用ANSI序列移动cursor
+                    const moveSequence = `\x1b[${row + 1};${col + 1}H`;
+                    this.term.write(moveSequence);
+                    
+                    console.log(`Cursor moved to row ${row}, col ${col}`);
+                } catch (error) {
+                    console.error('Error applying cursor settings:', error);
                 }
             }
 
