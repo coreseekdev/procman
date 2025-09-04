@@ -185,6 +185,15 @@
   color: white;
 }
 
+.action-button.terminal {
+  color: var(--primary-color, #1890ff);
+}
+
+.action-button.terminal:hover {
+  background: var(--primary-color, #1890ff);
+  color: white;
+}
+
 .loading {
   display: flex;
   align-items: center;

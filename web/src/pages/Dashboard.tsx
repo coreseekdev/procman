@@ -1,9 +1,6 @@
-import React, { useEffect, useState } from 'react';
-import { Row, Col, Card, Statistic, Alert, Spin, Button } from 'antd';
-import { useApp } from '@/contexts/AppContext';
+import React from 'react';
 import Sidebar from '../components/Layout/Sidebar';
-import ProcessPanel from '../components/Process/ProcessPanel';
-import LogPanel from '../components/Logs/LogPanel';
+import ProcessDashboard from '../components/Dashboard/ProcessDashboard';
 import '../styles/Dashboard.css';
 
 interface DashboardProps {
@@ -11,98 +8,13 @@ interface DashboardProps {
   onLogout: () => void;
 }
 
-import { Process } from '../types';
-
 const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
-  const [processes, setProcesses] = useState<Process[]>([]);
-  const [selectedProcess, setSelectedProcess] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    fetchProcesses();
-    const interval = setInterval(fetchProcesses, 5000);
-    return () => clearInterval(interval);
-  }, []);
-
-  const fetchProcesses = async () => {
-    try {
-      const { api } = await import('../utils/api');
-      const data = await api.getProcesses();
-      setProcesses(data || []);
-    } catch (error) {
-      console.error('Failed to fetch processes:', error);
-      // Mock data for development
-      setProcesses([
-        { 
-          id: 'web', 
-          name: 'web', 
-          state: 'running', 
-          pid: 1234, 
-          uptime: '2h 30m', 
-          command: 'npm start',
-          restartCount: 0,
-          startTime: new Date().toISOString()
-        },
-        { 
-          id: 'api', 
-          name: 'api', 
-          state: 'stopped', 
-          uptime: '0s', 
-          command: 'node server.js',
-          restartCount: 2,
-          startTime: new Date().toISOString()
-        },
-        { 
-          id: 'worker', 
-          name: 'worker', 
-          state: 'failed', 
-          uptime: '0s', 
-          command: 'python worker.py',
-          restartCount: 5,
-          startTime: new Date().toISOString(),
-          exitCode: 1
-        }
-      ]);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleProcessAction = async (processId: string, action: 'start' | 'stop' | 'restart') => {
-    try {
-      const { api } = await import('../utils/api');
-      switch (action) {
-        case 'start':
-          await api.startProcess(processId);
-          break;
-        case 'stop':
-          await api.stopProcess(processId);
-          break;
-        case 'restart':
-          await api.restartProcess(processId);
-          break;
-      }
-      fetchProcesses();
-    } catch (error) {
-      console.error(`Failed to ${action} process:`, error);
-    }
-  };
-
   return (
     <div className="dashboard">
       <Sidebar user={user} onLogout={onLogout} />
       <div className="dashboard-content">
         <div className="dashboard-main">
-          <ProcessPanel 
-            processes={processes}
-            loading={loading}
-            onProcessAction={handleProcessAction}
-            onProcessSelect={setSelectedProcess}
-            selectedProcess={selectedProcess}
-          />
-          <LogPanel 
-            processId={selectedProcess}
-          />
+          <ProcessDashboard />
         </div>
       </div>
     </div>

@@ -98,9 +98,13 @@ export const AppProvider: React.FC<AppProviderProps> = ({ children }) => {
   const refreshProcesses = async () => {
     try {
       const processes = await api.getProcesses();
-      dispatch({ type: 'SET_PROCESSES', payload: processes });
+      // Ensure processes is always an array
+      const processArray = Array.isArray(processes) ? processes : [];
+      dispatch({ type: 'SET_PROCESSES', payload: processArray });
     } catch (error) {
       console.error('Failed to refresh processes:', error);
+      // Set empty array on error to prevent map() issues
+      dispatch({ type: 'SET_PROCESSES', payload: [] });
     }
   };
 
@@ -149,6 +153,13 @@ export const AppProvider: React.FC<AppProviderProps> = ({ children }) => {
   useEffect(() => {
     refreshProcesses();
     refreshTerminals();
+    
+    // Set up periodic refresh (every 5 seconds)
+    const interval = setInterval(() => {
+      refreshProcesses();
+    }, 5000);
+    
+    return () => clearInterval(interval);
   }, []);
 
   return (

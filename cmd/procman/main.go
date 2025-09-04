@@ -21,16 +21,17 @@ import (
 	"github.com/coreseekdev/procman/pkg/events"
 	"github.com/coreseekdev/procman/pkg/logstream"
 	"github.com/coreseekdev/procman/pkg/process"
+	"github.com/coreseekdev/procman/pkg/procfile"
 	"github.com/coreseekdev/procman/pkg/server"
 	"github.com/coreseekdev/procman/pkg/terminal"
 	"github.com/coreseekdev/procman/pkg/websocket"
 )
 
 var (
-	configFile string
-	pidFile    string
-	port       int
-	procfile   string
+	configFile   string
+	pidFile      string
+	port         int
+	procfilePath string
 )
 
 func main() {
@@ -38,7 +39,7 @@ func main() {
 	flag.StringVar(&configFile, "config", "", "Path to config file")
 	flag.StringVar(&pidFile, "pid-file", "", "Path to PID file")
 	flag.IntVar(&port, "port", 0, "Port to listen on")
-	flag.StringVar(&procfile, "procfile", "", "Path to Procfile")
+	flag.StringVar(&procfilePath, "procfile", "", "Path to Procfile")
 	flag.Usage = usage
 	flag.Parse()
 
@@ -56,8 +57,8 @@ func main() {
 	if port != 0 {
 		cfg.Server.Port = port
 	}
-	if procfile != "" {
-		cfg.Procfile.Path = procfile
+	if procfilePath != "" {
+		cfg.Procfile.Path = procfilePath
 	}
 
 	// Parse command
@@ -138,13 +139,30 @@ func runForeground(cfg *config.Config) {
 		log.Fatalf("Failed to create log directory: %v", err)
 	}
 	
+	// Load Procfile
+	pf, err := procfile.Parse("./Procfile")
+	if err != nil {
+		log.Printf("Warning: Failed to load Procfile: %v", err)
+		pf = procfile.New() // Create empty procfile
+	}
+	
+	// Initialize process manager
+	processManager := process.NewProcessManager(pf, ".")
+	if err := processManager.CreateProcesses(); err != nil {
+		log.Printf("Warning: Failed to create processes: %v", err)
+	}
+	
 	logStreamer := logstream.NewLogStreamer(logDir, eventBus, wsHub)
 	terminalMgr := terminal.NewTerminalManager(tmpDir, eventBus, wsHub)
+	
+	// Connect terminal manager to WebSocket hub
+	wsHub.SetTerminalManager(terminalMgr)
 	
 	// Start server in foreground
 	srv := server.New(&server.ServerConfig{
 		Port:           cfg.Server.Port,
 		DataDir:        cfg.Storage.DataDir,
+		ProcessManager: processManager,
 		WebSocketHub:   wsHub,
 		EventBus:       eventBus,
 		LogStreamer:    logStreamer,
