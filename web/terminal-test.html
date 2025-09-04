@@ -4,81 +4,125 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Procman Terminal</title>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@xterm/xterm/css/xterm.css" />
     <style>
         body {
             margin: 0;
             padding: 0;
-            font-family: monospace;
             background: #1a1a1a;
-            color: #00ff00;
+            font-family: monospace;
         }
         #terminal {
             width: 100vw;
             height: 100vh;
-            padding: 10px;
-            box-sizing: border-box;
-            overflow: auto;
         }
-        #terminal-content {
-            white-space: pre-wrap;
-            word-wrap: break-word;
+        .xterm {
+            height: 100% !important;
+            width: 100% !important;
         }
-        #terminal-input {
-            width: 100%;
-            background: transparent;
-            border: none;
+        #status {
+            position: fixed;
+            top: 10px;
+            right: 10px;
+            background: rgba(0, 0, 0, 0.7);
             color: #00ff00;
-            font-family: monospace;
-            font-size: 14px;
-            outline: none;
+            padding: 5px 10px;
+            border-radius: 3px;
+            font-size: 12px;
+            z-index: 1000;
         }
-        .cursor {
-            animation: blink 1s infinite;
+        #status.error {
+            color: #ff4444;
         }
-        @keyframes blink {
-            0%, 50% { opacity: 1; }
-            51%, 100% { opacity: 0; }
+        #status.connected {
+            color: #44ff44;
         }
     </style>
 </head>
 <body>
-    <div id="terminal">
-        <div id="terminal-content"></div>
-        <div>
-            <span id="prompt">$ </span>
-            <input type="text" id="terminal-input" autofocus>
-            <span class="cursor">_</span>
-        </div>
-    </div>
+    <div id="status">Connecting...</div>
+    <div id="terminal"></div>
 
+    <script src="https://cdn.jsdelivr.net/npm/@xterm/xterm/lib/xterm.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@xterm/addon-fit/lib/addon-fit.js"></script>
     <script>
         class TerminalClient {
             constructor() {
+                this.term = null;
                 this.ws = null;
-                this.output = document.getElementById('terminal-content');
-                this.input = document.getElementById('terminal-input');
-                this.prompt = document.getElementById('prompt');
-                this.currentLine = '';
+                this.fitAddon = null;
+                this.status = document.getElementById('status');
+                this.reconnectAttempts = 0;
+                this.maxReconnectAttempts = 5;
                 
+                this.initTerminal();
                 this.connect();
-                this.setupInput();
+            }
+
+            initTerminal() {
+                // 创建xterm实例
+                this.term = new Terminal({
+                    cursorBlink: true,
+                    fontSize: 14,
+                    fontFamily: '"DejaVu Sans Mono", "Everson Mono", FreeMono, "Menlo", "Terminal", monospace',
+                    theme: {
+                        background: '#1a1a1a',
+                        foreground: '#00ff00',
+                        cursor: '#00ff00',
+                        selection: '#444444'
+                    },
+                    rows: 24,
+                    cols: 80
+                });
+
+                // 加载fit插件
+                this.fitAddon = new FitAddon.FitAddon();
+                this.term.loadAddon(this.fitAddon);
+
+                // 挂载到DOM
+                this.term.open(document.getElementById('terminal'));
+                
+                // 调整大小
+                this.fitTerminal();
+
+                // 监听窗口大小变化
+                window.addEventListener('resize', () => {
+                    this.fitTerminal();
+                });
+
+                // 监听终端输入
+                this.term.onData((data) => {
+                    this.sendInput(data);
+                });
+
+                // 监听终端resize
+                this.term.onResize((size) => {
+                    this.sendResize(size.rows, size.cols);
+                });
+            }
+
+            fitTerminal() {
+                if (this.fitAddon) {
+                    this.fitAddon.fit();
+                }
             }
 
             connect() {
                 // 获取token
                 const token = this.getToken();
                 if (!token) {
-                    this.appendOutput('Error: No admin token found. Please run procman with PROCMAN_ADMIN_TOKEN environment variable.\n');
+                    this.setStatus('Error: No admin token found', 'error');
                     return;
                 }
 
                 // 连接WebSocket
-                const wsUrl = `ws://localhost:8080/terminal/ws?token=${token}&rows=24&cols=80&command=bash`;
+                const wsUrl = `ws://localhost:8080/terminal/ws?token=${token}&rows=${this.term.rows}&cols=${this.term.cols}&command=bash`;
                 this.ws = new WebSocket(wsUrl);
 
                 this.ws.onopen = () => {
-                    this.appendOutput('Connected to terminal\n');
-                    this.input.focus();
+                    this.setStatus('Connected', 'connected');
+                    this.reconnectAttempts = 0;
+                    this.term.focus();
                 };
 
                 this.ws.onmessage = (event) => {
@@ -86,11 +130,13 @@
                 };
 
                 this.ws.onclose = () => {
-                    this.appendOutput('\nDisconnected from terminal\n');
+                    this.setStatus('Disconnected', 'error');
+                    this.handleReconnect();
                 };
 
                 this.ws.onerror = (error) => {
-                    this.appendOutput(`\nWebSocket error: ${error}\n`);
+                    this.setStatus('WebSocket error', 'error');
+                    console.error('WebSocket error:', error);
                 };
             }
 
@@ -123,7 +169,8 @@
                         
                         switch (messageType) {
                             case '1': // 输出
-                                this.appendOutput(atob(messageData));
+                                const decodedData = atob(messageData);
+                                this.term.write(decodedData);
                                 break;
                             case '2': // pong
                                 // 忽略pong响应
@@ -137,44 +184,41 @@
                     }
                 } catch (error) {
                     console.error('Error handling message:', error);
-                    this.appendOutput(`Error: ${error}\n`);
+                    this.term.write(`\r\nError: ${error}\r\n`);
                 }
             }
 
-            setupInput() {
-                this.input.addEventListener('keydown', (e) => {
-                    if (e.key === 'Enter') {
-                        const command = this.input.value;
-                        this.sendCommand(command);
-                        this.appendOutput(`$ ${command}\n`);
-                        this.input.value = '';
-                    } else if (e.key === 'ArrowUp') {
-                        // 上箭头键处理历史命令
-                        e.preventDefault();
-                    } else if (e.key === 'ArrowDown') {
-                        // 下箭头键处理历史命令
-                        e.preventDefault();
-                    }
-                });
-
-                // 保持输入框焦点
-                document.addEventListener('click', () => {
-                    this.input.focus();
-                });
-            }
-
-            sendCommand(command) {
+            sendInput(data) {
                 if (this.ws && this.ws.readyState === WebSocket.OPEN) {
                     // 发送格式: [type][data]
-                    const message = '1' + btoa(command + '\n');
+                    const message = '1' + btoa(data);
                     this.ws.send(message);
                 }
             }
 
-            appendOutput(text) {
-                this.output.textContent += text;
-                // 自动滚动到底部
-                window.scrollTo(0, document.body.scrollHeight);
+            sendResize(rows, cols) {
+                if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+                    const resizeData = JSON.stringify({rows: rows, cols: cols});
+                    const message = '3' + btoa(resizeData);
+                    this.ws.send(message);
+                }
+            }
+
+            handleReconnect() {
+                if (this.reconnectAttempts < this.maxReconnectAttempts) {
+                    this.reconnectAttempts++;
+                    this.setStatus(`Reconnecting... (${this.reconnectAttempts}/${this.maxReconnectAttempts})`, 'error');
+                    setTimeout(() => {
+                        this.connect();
+                    }, 2000 * this.reconnectAttempts);
+                } else {
+                    this.setStatus('Connection failed', 'error');
+                }
+            }
+
+            setStatus(message, type = '') {
+                this.status.textContent = message;
+                this.status.className = type;
             }
         }
 
