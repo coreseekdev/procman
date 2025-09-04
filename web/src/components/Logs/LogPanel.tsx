@@ -45,7 +45,10 @@ const LogPanel: React.FC<LogPanelProps> = ({ processId }) => {
 
     try {
       const token = localStorage.getItem('auth_token');
-      if (!token) return;
+      if (!token) {
+        console.error('No auth token found');
+        return;
+      }
 
       // EventSource doesn't support custom headers, so we need to use fetch with streaming
       const url = `http://localhost:8080/api/v1/processes/${processId}/logs?follow=true`;
@@ -62,11 +65,11 @@ const LogPanel: React.FC<LogPanelProps> = ({ processId }) => {
         throw new Error(`HTTP ${response.status}: ${response.statusText}`);
       }
 
-      const reader = response.body?.getReader();
-      if (!reader) {
-        throw new Error('Failed to get response reader');
+      if (!response.body) {
+        throw new Error('Response body is null');
       }
 
+      const reader = response.body.getReader();
       setIsConnected(true);
       
       const decoder = new TextDecoder();
@@ -76,34 +79,55 @@ const LogPanel: React.FC<LogPanelProps> = ({ processId }) => {
         try {
           while (true) {
             const { done, value } = await reader.read();
-            if (done) break;
+            if (done) {
+              console.log('Stream ended');
+              break;
+            }
+            
+            if (!value) {
+              console.warn('Received null/undefined value from stream');
+              continue;
+            }
             
             buffer += decoder.decode(value, { stream: true });
             const lines = buffer.split('\n');
             buffer = lines.pop() || ''; // Keep incomplete line in buffer
             
             for (const line of lines) {
-              if (line.startsWith('data: ')) {
+              if (line.trim() === '') continue; // Skip empty lines
+              
+              if (line.startsWith('data:')) {
                 try {
-                  const data = line.slice(6); // Remove 'data: ' prefix
+                  // Handle both 'data: ' and 'data:' formats
+                  const data = line.startsWith('data: ') 
+                    ? line.slice(6).trim() 
+                    : line.slice(5).trim();
+                  
+                  if (data === '') continue; // Skip empty data
+                  
                   const logEntry: LogEntry = JSON.parse(data);
                   setLogs(prev => [...prev, logEntry]);
-                } catch (error) {
-                  console.error('Failed to parse log entry:', error, line);
+                } catch (parseError) {
+                  console.error('Failed to parse log entry:', parseError, 'Line:', line);
                 }
+              } else if (line.startsWith('event:') || line.startsWith(':')) {
+                // Skip SSE control lines
+                continue;
+              } else if (line.trim() !== '') {
+                console.warn('Unexpected line format:', line);
               }
             }
           }
-        } catch (error) {
-          console.error('Stream processing error:', error);
+        } catch (streamError) {
+          console.error('Stream processing error:', streamError);
+        } finally {
           setIsConnected(false);
+          reader.releaseLock();
         }
       };
       
       processStream();
       
-      // Store reader reference for cleanup
-      eventSourceRef.current = { close: () => reader.cancel() } as any;
     } catch (error) {
       console.error('Failed to connect to logs:', error);
       setIsConnected(false);
