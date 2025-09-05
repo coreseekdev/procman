@@ -97,7 +97,18 @@ func main() {
 }
 
 func startDaemon(cfg *config.Config) {
-	d := daemon.New(cfg.PIDFile, cfg.Logging.Output, cfg.Server.Port, cfg)
+	// Set default log file for daemon mode
+	logFile := cfg.Logging.Output
+	if logFile == "" || logFile == "stdout" || logFile == "stderr" {
+		// Default to ~/.procman/procman.log for daemon mode
+		home, err := os.UserHomeDir()
+		if err != nil {
+			home = "/tmp"
+		}
+		logFile = filepath.Join(home, ".procman", "procman.log")
+	}
+	
+	d := daemon.New(cfg.PIDFile, logFile, cfg.Server.Port, cfg)
 	
 	if err := d.Start(); err != nil {
 		log.Fatalf("Failed to start daemon: %v", err)
@@ -107,7 +118,17 @@ func startDaemon(cfg *config.Config) {
 }
 
 func stopDaemon(cfg *config.Config) {
-	d := daemon.New(cfg.PIDFile, cfg.Logging.Output, cfg.Server.Port, cfg)
+	// Use same log file logic as startDaemon for consistency
+	logFile := cfg.Logging.Output
+	if logFile == "" || logFile == "stdout" || logFile == "stderr" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			home = "/tmp"
+		}
+		logFile = filepath.Join(home, ".procman", "procman.log")
+	}
+	
+	d := daemon.New(cfg.PIDFile, logFile, cfg.Server.Port, cfg)
 	
 	if err := d.Stop(); err != nil {
 		log.Fatalf("Failed to stop daemon: %v", err)
@@ -117,7 +138,17 @@ func stopDaemon(cfg *config.Config) {
 }
 
 func statusDaemon(cfg *config.Config) {
-	d := daemon.New(cfg.PIDFile, cfg.Logging.Output, cfg.Server.Port, cfg)
+	// Use same log file logic as startDaemon for consistency
+	logFile := cfg.Logging.Output
+	if logFile == "" || logFile == "stdout" || logFile == "stderr" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			home = "/tmp"
+		}
+		logFile = filepath.Join(home, ".procman", "procman.log")
+	}
+	
+	d := daemon.New(cfg.PIDFile, logFile, cfg.Server.Port, cfg)
 	
 	status, err := d.Status()
 	if err != nil {
@@ -128,8 +159,15 @@ func statusDaemon(cfg *config.Config) {
 }
 
 func runForeground(cfg *config.Config) {
+	// For foreground mode, use empty string to indicate stdout should be used
+	logFile := ""
+	if cfg.Logging.Output != "" {
+		// If explicitly configured, use the configured log file
+		logFile = cfg.Logging.Output
+	}
+	
 	// Create daemon with token control (don't save to file for foreground mode)
-	d := daemon.NewWithTokenControl(cfg.PIDFile, cfg.Logging.Output, cfg.Server.Port, cfg, false)
+	d := daemon.NewWithTokenControl(cfg.PIDFile, logFile, cfg.Server.Port, cfg, false)
 	
 	// Generate admin token
 	token, err := d.GenerateAdminToken()

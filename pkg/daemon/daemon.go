@@ -62,19 +62,69 @@ func NewWithTokenControl(pidFile, logFile string, port int, config *config.Confi
 
 func (d *Daemon) Start() error {
 	// Check if already running
-	if pid, err := d.GetPID(); err == nil {
-		if d.IsRunning(pid) {
-			return fmt.Errorf("daemon is already running with PID %d", pid)
+	if d.isRunning() {
+		return fmt.Errorf("daemon is already running")
+	}
+
+	// Check if we're the child process
+	if os.Getenv("PROCMAN_CHILD") == "1" {
+		return d.run()
+	}
+
+	// Configure logging before daemonization
+	var logFile *os.File
+	if d.logFile != "" {
+		// Create log file directory
+		if err := os.MkdirAll(filepath.Dir(d.logFile), 0755); err != nil {
+			return fmt.Errorf("failed to create log file directory: %w", err)
+		}
+		
+		// Open log file
+		var err error
+		logFile, err = os.OpenFile(d.logFile, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
+		if err != nil {
+			return fmt.Errorf("failed to open log file: %w", err)
 		}
 	}
 
-	// Fork process
-	if !isChild() {
-		return d.fork()
+	// Set child flag
+	os.Setenv("PROCMAN_CHILD", "1")
+
+	// Get current executable path
+	execPath, err := os.Executable()
+	if err != nil {
+		if logFile != nil {
+			logFile.Close()
+		}
+		return fmt.Errorf("failed to get executable path: %w", err)
 	}
 
-	// Child process
-	return d.run()
+	// Start child process with normal file descriptors
+	// Log redirection will be handled in the child process
+	attr := &os.ProcAttr{
+		Env:   os.Environ(),
+		Files: []*os.File{os.Stdin, os.Stdout, os.Stderr},
+	}
+
+	// Platform-specific attributes
+	attr.Sys = createProcessAttributes()
+
+	proc, err := os.StartProcess(execPath, os.Args, attr)
+	if err != nil {
+		if logFile != nil {
+			logFile.Close()
+		}
+		return fmt.Errorf("failed to start daemon: %w", err)
+	}
+	_ = proc
+
+	// Close log file in parent process
+	if logFile != nil {
+		logFile.Close()
+	}
+
+	// Parent process exits
+	return nil
 }
 
 func (d *Daemon) Stop() error {
@@ -137,44 +187,13 @@ func (d *Daemon) IsRunning(pid int) bool {
 	return err == nil
 }
 
-func (d *Daemon) fork() error {
-	// Create PID file directory
-	if err := os.MkdirAll(filepath.Dir(d.pidFile), 0755); err != nil {
-		return fmt.Errorf("failed to create PID file directory: %w", err)
-	}
-
-	// Create log file directory
-	if err := os.MkdirAll(filepath.Dir(d.logFile), 0755); err != nil {
-		return fmt.Errorf("failed to create log file directory: %w", err)
-	}
-
-	// Set child flag
-	os.Setenv("PROCMAN_CHILD", "1")
-
-	// Get current executable path
-	execPath, err := os.Executable()
+func (d *Daemon) isRunning() bool {
+	_, err := os.Stat(d.pidFile)
 	if err != nil {
-		return fmt.Errorf("failed to get executable path: %w", err)
+		return false
 	}
 
-	// Start child process
-	attr := &os.ProcAttr{
-		Env:   os.Environ(),
-		Files: []*os.File{os.Stdin, os.Stdout, os.Stderr},
-	}
-
-	// Platform-specific attributes
-	attr.Sys = createProcessAttributes()
-
-	proc, err := os.StartProcess(execPath, os.Args, attr)
-	if err != nil {
-		return fmt.Errorf("failed to start daemon: %w", err)
-	}
-	_ = proc
-
-	// Parent process exits
-	os.Exit(0)
-	return nil
+	return true
 }
 
 func (d *Daemon) run() error {
@@ -198,21 +217,31 @@ func (d *Daemon) run() error {
 		}
 	}
 
-	// Redirect output to log file
+	// Configure logging in child process
 	if d.logFile != "" {
+		// Create log file directory if needed
+		if err := os.MkdirAll(filepath.Dir(d.logFile), 0755); err != nil {
+			return fmt.Errorf("failed to create log file directory: %w", err)
+		}
+		
 		logFile, err := os.OpenFile(d.logFile, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
 		if err != nil {
 			return fmt.Errorf("failed to open log file: %w", err)
 		}
 		defer logFile.Close()
 
-		// Redirect stdout and stderr
+		// Redirect stdout and stderr to log file
 		if err := dup2(logFile.Fd(), os.Stdout.Fd()); err != nil {
 			return fmt.Errorf("failed to redirect stdout: %w", err)
 		}
 		if err := dup2(logFile.Fd(), os.Stderr.Fd()); err != nil {
 			return fmt.Errorf("failed to redirect stderr: %w", err)
 		}
+		
+		fmt.Printf("Procman daemon started on port %d\n", d.port)
+		fmt.Printf("Logging to: %s\n", d.logFile)
+	} else {
+		fmt.Printf("Procman running on port %d\n", d.port)
 	}
 
 	// Load Procfile (optional)
