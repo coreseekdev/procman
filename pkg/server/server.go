@@ -7,7 +7,6 @@ import (
 	"log"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -404,29 +403,32 @@ func (s *Server) handleGetEnvFile(c *gin.Context) {
 		return
 	}
 	
-	// 获取 Procfile 目录
-	procfileDir := s.config.ProcessManager.GetProcfileDir()
-	if procfileDir == "" {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Procfile directory not found"})
+	// 获取环境变量文件路径和完整路径
+	envFilePath, fullPath := s.config.ProcessManager.GetEnvFilePath()
+	if envFilePath == "" {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Environment file path not found"})
 		return
 	}
-	
-	// 环境变量文件路径
-	envFilePath := filepath.Join(procfileDir, "Procfile.env")
 	
 	// 读取文件内容
 	content, err := ioutil.ReadFile(envFilePath)
 	if err != nil {
 		if os.IsNotExist(err) {
-			// 文件不存在，返回空内容
-			c.JSON(http.StatusOK, gin.H{"content": ""})
+			// 文件不存在，返回空内容和路径信息
+			c.JSON(http.StatusOK, gin.H{
+				"content": "",
+				"filePath": fullPath,
+			})
 			return
 		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("Failed to read env file: %v", err)})
 		return
 	}
 	
-	c.JSON(http.StatusOK, gin.H{"content": string(content)})
+	c.JSON(http.StatusOK, gin.H{
+		"content": string(content),
+		"filePath": fullPath,
+	})
 }
 
 // handleSaveEnvFile 保存环境变量文件内容
@@ -445,15 +447,12 @@ func (s *Server) handleSaveEnvFile(c *gin.Context) {
 		return
 	}
 	
-	// 获取 Procfile 目录
-	procfileDir := s.config.ProcessManager.GetProcfileDir()
-	if procfileDir == "" {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Procfile directory not found"})
+	// 获取环境变量文件路径
+	envFilePath, fullPath := s.config.ProcessManager.GetEnvFilePath()
+	if envFilePath == "" {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Environment file path not found"})
 		return
 	}
-	
-	// 环境变量文件路径
-	envFilePath := filepath.Join(procfileDir, "Procfile.env")
 	
 	// 写入文件
 	err := ioutil.WriteFile(envFilePath, []byte(req.Content), 0644)
@@ -462,5 +461,8 @@ func (s *Server) handleSaveEnvFile(c *gin.Context) {
 		return
 	}
 	
-	c.JSON(http.StatusOK, gin.H{"message": "Environment file saved successfully"})
+	c.JSON(http.StatusOK, gin.H{
+		"message": "Environment file saved successfully",
+		"filePath": fullPath,
+	})
 }

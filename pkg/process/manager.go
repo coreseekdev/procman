@@ -707,3 +707,32 @@ func (pm *ProcessManager) GetProcfileDir() string {
 	
 	return dir
 }
+
+// GetEnvFilePath returns the environment file path and display path following the same pattern as logs.jsonl
+func (pm *ProcessManager) GetEnvFilePath() (string, string) {
+	if pm.procfile == nil {
+		return "", ""
+	}
+	
+	// Get the directory where the Procfile is located
+	logDir := filepath.Dir(pm.procfile.Path)
+	if logDir == "" {
+		logDir = pm.workingDir
+	}
+	
+	// Get the Procfile name without extension (same logic as in createJSONLLogger)
+	procfileName := filepath.Base(pm.procfile.Path)
+	if procfileName == "" || procfileName == "." {
+		procfileName = "Procfile"
+	}
+	// Remove file extension if present
+	if ext := filepath.Ext(procfileName); ext != "" {
+		procfileName = strings.TrimSuffix(procfileName, ext)
+	}
+	
+	// Create env file path following the pattern: procfileName.env
+	envFilePath := filepath.Join(logDir, fmt.Sprintf("%s.env", procfileName))
+	
+	// Return both the actual file path and the display path
+	return envFilePath, envFilePath
+}

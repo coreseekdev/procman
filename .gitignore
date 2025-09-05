@@ -4,7 +4,8 @@
 *.dll
 *.so
 *.dylib
-*.jsonl 
+*.jsonl
+*.env 
 procman.exe
 procman-*
 build/

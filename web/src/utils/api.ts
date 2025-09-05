@@ -233,13 +233,14 @@ class ApiClient {
   }
 
   // Environment file management
-  async getEnvFile(): Promise<string> {
-    const response = await this.client.get<{ content: string }>('/env');
-    return response.data.content;
+  async getEnvFile(): Promise<{ content: string; filePath: string }> {
+    const response = await this.client.get<{ content: string; filePath: string }>('/env');
+    return response.data;
   }
 
-  async saveEnvFile(content: string): Promise<void> {
-    await this.client.post('/env', { content });
+  async saveEnvFile(content: string): Promise<{ message: string; filePath: string }> {
+    const response = await this.client.post<{ message: string; filePath: string }>('/env', { content });
+    return response.data;
   }
 }
 

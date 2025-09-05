@@ -7,13 +7,13 @@ const { TextArea } = Input;
 interface EnvEditorProps {
   visible: boolean;
   onClose: () => void;
-  onSave: (envContent: string) => Promise<void>;
+  onSave: (content: string) => Promise<void>;
 }
 
-const EnvEditor: React.FC<EnvEditorProps> = ({ visible, onClose, onSave }) => {
+export const EnvEditor: React.FC<EnvEditorProps> = ({ visible, onClose, onSave }) => {
   const [envContent, setEnvContent] = useState('');
+  const [filePath, setFilePath] = useState('');
   const [loading, setLoading] = useState(false);
-  const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     if (visible) {
@@ -22,14 +22,15 @@ const EnvEditor: React.FC<EnvEditorProps> = ({ visible, onClose, onSave }) => {
   }, [visible]);
 
   const loadEnvFile = async () => {
-    setLoading(true);
     try {
+      setLoading(true);
       const { api } = await import('../../utils/api');
-      const content = await api.getEnvFile();
-      setEnvContent(content || '');
+      const response = await api.getEnvFile();
+      setEnvContent(response.content || '# Environment Variables\n# Format: KEY=VALUE\n# Example:\n# NODE_ENV=development\n# PORT=3000\n');
+      setFilePath(response.filePath);
     } catch (error) {
       console.error('Failed to load env file:', error);
-      // Start with default content if file doesn't exist
+      message.error('Failed to load environment file');
       setEnvContent('# Environment Variables\n# Format: KEY=VALUE\n# Example:\n# NODE_ENV=development\n# PORT=3000\n');
     } finally {
       setLoading(false);
@@ -37,7 +38,7 @@ const EnvEditor: React.FC<EnvEditorProps> = ({ visible, onClose, onSave }) => {
   };
 
   const handleSave = async () => {
-    setSaving(true);
+    setLoading(true);
     try {
       await onSave(envContent);
       message.success('Environment variables saved successfully');
@@ -46,7 +47,7 @@ const EnvEditor: React.FC<EnvEditorProps> = ({ visible, onClose, onSave }) => {
       console.error('Failed to save env file:', error);
       message.error('Failed to save environment variables');
     } finally {
-      setSaving(false);
+      setLoading(false);
     }
   };
 
@@ -68,7 +69,7 @@ const EnvEditor: React.FC<EnvEditorProps> = ({ visible, onClose, onSave }) => {
         <Button
           key="save"
           type="primary"
-          loading={saving}
+          loading={loading}
           onClick={handleSave}
         >
           Save
@@ -91,7 +92,7 @@ const EnvEditor: React.FC<EnvEditorProps> = ({ visible, onClose, onSave }) => {
         />
         
         <div className="env-editor-footer">
-          <small>File location: Procfile.env</small>
+        {/*  <small>File location: {filePath || 'Loading...'}</small> */}
         </div>
       </div>
     </Modal>
