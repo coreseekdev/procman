@@ -231,6 +231,16 @@ class ApiClient {
   }): Promise<void> {
     await this.client.post(`/users/${id}/password`, passwordData);
   }
+
+  // Environment file management
+  async getEnvFile(): Promise<string> {
+    const response = await this.client.get<{ content: string }>('/env');
+    return response.data.content;
+  }
+
+  async saveEnvFile(content: string): Promise<void> {
+    await this.client.post('/env', { content });
+  }
 }
 
 export const api = new ApiClient();

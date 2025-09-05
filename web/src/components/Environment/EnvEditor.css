@@ -1,0 +1,49 @@
+.env-editor {
+  padding: 16px 0;
+}
+
+.env-editor-description {
+  margin-bottom: 16px;
+  padding: 12px;
+  background-color: #f6f8fa;
+  border-radius: 6px;
+  border-left: 3px solid #0969da;
+}
+
+.env-editor-description p {
+  margin: 0 0 8px 0;
+  color: #656d76;
+  font-size: 14px;
+}
+
+.env-editor-description p:last-child {
+  margin-bottom: 0;
+}
+
+.env-textarea {
+  font-family: 'Monaco', 'Menlo', 'Ubuntu Mono', monospace;
+  font-size: 13px;
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.env-textarea textarea {
+  min-height: 400px !important;
+}
+
+.env-editor-footer {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid #e1e4e8;
+  color: #656d76;
+  font-size: 12px;
+}
+
+.env-editor .ant-input {
+  border-radius: 6px;
+}
+
+.env-editor .ant-modal-footer {
+  border-top: 1px solid #e1e4e8;
+  padding: 16px 24px;
+}

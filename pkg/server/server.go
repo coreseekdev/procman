@@ -3,8 +3,11 @@ package server
 import (
 	"fmt"
 	"io"
+	"io/ioutil"
 	"log"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -94,6 +97,10 @@ func (s *Server) setupRoutes() {
 		
 		// 用户密码修改（用户可修改自己的密码）
 		api.POST("/users/:id/password", authHandler.ChangePassword)
+		
+		// 环境变量文件管理
+		api.GET("/env", s.handleGetEnvFile)
+		api.POST("/env", s.handleSaveEnvFile)
 		
 		// 终端路由
 		if s.config.TerminalMgr != nil {
@@ -388,4 +395,72 @@ func (s *Server) handleTerminalWebSocket(c *gin.Context) {
 	
 	wsTerminalHandler := terminal.NewWebSocketTerminalHandler(s.config.TerminalMgr)
 	wsTerminalHandler.HandleWebSocket(c.Writer, c.Request)
+}
+
+// handleGetEnvFile 获取环境变量文件内容
+func (s *Server) handleGetEnvFile(c *gin.Context) {
+	if s.config.ProcessManager == nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Process manager not initialized"})
+		return
+	}
+	
+	// 获取 Procfile 目录
+	procfileDir := s.config.ProcessManager.GetProcfileDir()
+	if procfileDir == "" {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Procfile directory not found"})
+		return
+	}
+	
+	// 环境变量文件路径
+	envFilePath := filepath.Join(procfileDir, "Procfile.env")
+	
+	// 读取文件内容
+	content, err := ioutil.ReadFile(envFilePath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			// 文件不存在，返回空内容
+			c.JSON(http.StatusOK, gin.H{"content": ""})
+			return
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("Failed to read env file: %v", err)})
+		return
+	}
+	
+	c.JSON(http.StatusOK, gin.H{"content": string(content)})
+}
+
+// handleSaveEnvFile 保存环境变量文件内容
+func (s *Server) handleSaveEnvFile(c *gin.Context) {
+	if s.config.ProcessManager == nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Process manager not initialized"})
+		return
+	}
+	
+	// 解析请求体
+	var req struct {
+		Content string `json:"content"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request body"})
+		return
+	}
+	
+	// 获取 Procfile 目录
+	procfileDir := s.config.ProcessManager.GetProcfileDir()
+	if procfileDir == "" {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Procfile directory not found"})
+		return
+	}
+	
+	// 环境变量文件路径
+	envFilePath := filepath.Join(procfileDir, "Procfile.env")
+	
+	// 写入文件
+	err := ioutil.WriteFile(envFilePath, []byte(req.Content), 0644)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("Failed to write env file: %v", err)})
+		return
+	}
+	
+	c.JSON(http.StatusOK, gin.H{"message": "Environment file saved successfully"})
 }

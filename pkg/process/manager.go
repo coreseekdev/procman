@@ -693,3 +693,17 @@ func (pm *ProcessManager) ClearAllLogs() error {
 	
 	return fmt.Errorf("no logger found")
 }
+
+// GetProcfileDir returns the directory containing the Procfile
+func (pm *ProcessManager) GetProcfileDir() string {
+	if pm.procfile == nil || pm.procfile.Path == "" {
+		return pm.workingDir
+	}
+	
+	dir := filepath.Dir(pm.procfile.Path)
+	if dir == "" || dir == "." {
+		return pm.workingDir
+	}
+	
+	return dir
+}

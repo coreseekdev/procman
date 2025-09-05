@@ -32,6 +32,8 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
     } catch (error) {
       console.error('Failed to fetch processes:', error);
       // Mock data for development
+      setProcesses([]);
+      /*
       setProcesses([
         { 
           id: 'web', 
@@ -60,6 +62,7 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
           exitCode: 1
         }
       ]);
+      */
     } finally {
       setLoading(false);
     }
