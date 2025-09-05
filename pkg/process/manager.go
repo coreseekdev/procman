@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -157,9 +158,20 @@ func (pm *ProcessManager) CreateProcesses() error {
 				}
 			}
 			
-			// 创建 JSONL 日志记录器
-			logDir := filepath.Join(pm.workingDir, "logs")
-			if err := process.createJSONLLogger(logDir); err != nil {
+			// 创建 JSONL 日志记录器 - 使用与Procfile相同的目录
+			logDir := filepath.Dir(pm.procfile.Path)
+			if logDir == "" {
+				logDir = pm.workingDir
+			}
+			procfileName := filepath.Base(pm.procfile.Path)
+			if procfileName == "" || procfileName == "." {
+				procfileName = "Procfile"
+			}
+			// Remove file extension if present
+			if ext := filepath.Ext(procfileName); ext != "" {
+				procfileName = strings.TrimSuffix(procfileName, ext)
+			}
+			if err := process.createJSONLLogger(procfileName, logDir); err != nil {
 				return fmt.Errorf("failed to create JSONL logger for %s: %w", processID, err)
 			}
 			
@@ -239,8 +251,8 @@ func (pm *ProcessManager) StartProcess(processID string) error {
 	process.Cmd.Dir = process.WorkingDir
 	
 	// 设置输出到 JSONL logger
-	process.Cmd.Stdout = process.Logger.StdoutPipe()
-	process.Cmd.Stderr = process.Logger.StderrPipe()
+	process.Cmd.Stdout = process.Logger.StdoutPipe(process)
+	process.Cmd.Stderr = process.Logger.StderrPipe(process)
 	
 	// 启动进程
 	process.State = StateStarting
@@ -657,12 +669,27 @@ func (pm *ProcessManager) emitEvent(eventType EventType, processID string, state
 }
 
 // createJSONLLogger 创建 JSONL 日志记录器
-func (p *Process) createJSONLLogger(logDir string) error {
-	logger, err := NewJSONLLogger(p.ID, logDir)
+func (p *Process) createJSONLLogger(procfileName, logDir string) error {
+	logger, err := NewJSONLLogger(procfileName, logDir)
 	if err != nil {
 		return err
 	}
 	
 	p.Logger = logger
 	return nil
+}
+
+// ClearAllLogs clears all logs for the entire Procfile
+func (pm *ProcessManager) ClearAllLogs() error {
+	pm.mu.RLock()
+	defer pm.mu.RUnlock()
+	
+	// Get any process to access the shared logger
+	for _, process := range pm.processes {
+		if process.Logger != nil {
+			return process.Logger.ClearLogs()
+		}
+	}
+	
+	return fmt.Errorf("no logger found")
 }

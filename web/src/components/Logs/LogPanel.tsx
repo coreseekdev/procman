@@ -148,8 +148,37 @@ const LogPanel: React.FC<LogPanelProps> = ({ processId }) => {
     }
   };
 
-  const clearLogs = () => {
-    setLogs([]);
+  const clearLogs = async () => {
+    if (!processId) return;
+
+    try {
+      const token = localStorage.getItem('auth_token');
+      if (!token) {
+        console.error('No auth token found');
+        return;
+      }
+
+      const response = await fetch(`http://localhost:8080/api/v1/processes/${processId}/logs`, {
+        method: 'DELETE',
+        headers: {
+          'Authorization': `Bearer ${token}`,
+          'Content-Type': 'application/json'
+        }
+      });
+
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+      }
+
+      // Clear the frontend display
+      setLogs([]);
+      
+      console.log('Logs cleared successfully');
+    } catch (error) {
+      console.error('Failed to clear logs:', error);
+      // Still clear frontend display even if API call fails
+      setLogs([]);
+    }
   };
 
   const handleScroll = () => {

@@ -13,68 +13,60 @@ import (
 
 // JSONLLogger implements ProcessLogger interface using JSONL format
 type JSONLLogger struct {
-	mu         sync.Mutex
-	processID  string
-	logDir     string
-	stdoutFile *os.File
-	stderrFile *os.File
-	stdoutBuf  *bufio.Writer
-	stderrBuf  *bufio.Writer
-	closed     bool
+	logDir       string
+	procfileName string
+	logFile      *os.File
+	logBuf       *bufio.Writer
+	mu           sync.RWMutex
+	closed       bool
 }
 
 // NewJSONLLogger creates a new JSONL logger
-func NewJSONLLogger(processID, logDir string) (*JSONLLogger, error) {
+func NewJSONLLogger(procfileName, logDir string) (*JSONLLogger, error) {
 	// Create log directory if it doesn't exist
 	if err := os.MkdirAll(logDir, 0755); err != nil {
 		return nil, fmt.Errorf("failed to create log directory: %w", err)
 	}
 
-	// Open stdout and stderr files
-	stdoutPath := filepath.Join(logDir, fmt.Sprintf("%s.stdout.jsonl", processID))
-	stderrPath := filepath.Join(logDir, fmt.Sprintf("%s.stderr.jsonl", processID))
+	// Open combined log file in new format: procfileName.logs.jsonl
+	logPath := filepath.Join(logDir, fmt.Sprintf("%s.logs.jsonl", procfileName))
 
-	stdoutFile, err := os.OpenFile(stdoutPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
+	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
 	if err != nil {
-		return nil, fmt.Errorf("failed to open stdout log file: %w", err)
-	}
-
-	stderrFile, err := os.OpenFile(stderrPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
-	if err != nil {
-		stdoutFile.Close()
-		return nil, fmt.Errorf("failed to open stderr log file: %w", err)
+		return nil, fmt.Errorf("failed to open log file: %w", err)
 	}
 
 	logger := &JSONLLogger{
-		processID:  processID,
-		logDir:     logDir,
-		stdoutFile: stdoutFile,
-		stderrFile: stderrFile,
-		stdoutBuf:  bufio.NewWriter(stdoutFile),
-		stderrBuf:  bufio.NewWriter(stderrFile),
+		procfileName: procfileName,
+		logDir:       logDir,
+		logFile:      logFile,
+		logBuf:       bufio.NewWriter(logFile),
 	}
 
 	return logger, nil
 }
 
+
 // StdoutPipe returns a writer for stdout
-func (jl *JSONLLogger) StdoutPipe() io.Writer {
+func (jl *JSONLLogger) StdoutPipe(process *Process) io.Writer {
 	return &logWriter{
-		logger: jl,
-		stream: "stdout",
+		logger:  jl,
+		stream:  "stdout",
+		process: process,
 	}
 }
 
 // StderrPipe returns a writer for stderr
-func (jl *JSONLLogger) StderrPipe() io.Writer {
+func (jl *JSONLLogger) StderrPipe(process *Process) io.Writer {
 	return &logWriter{
-		logger: jl,
-		stream: "stderr",
+		logger:  jl,
+		stream:  "stderr",
+		process: process,
 	}
 }
 
 // WriteLog writes a log entry
-func (jl *JSONLLogger) WriteLog(stream, message string) error {
+func (jl *JSONLLogger) WriteLog(taskName string, pid int, stream, message string) error {
 	jl.mu.Lock()
 	defer jl.mu.Unlock()
 
@@ -82,18 +74,12 @@ func (jl *JSONLLogger) WriteLog(stream, message string) error {
 		return nil
 	}
 
-	entry := LogEntry{
+	entry := &LogEntry{
 		Timestamp: time.Now(),
-		ProcessID: jl.processID,
+		TaskName:  taskName,
+		PID:       pid,
 		Stream:    stream,
 		Message:   message,
-	}
-
-	var buf *bufio.Writer
-	if stream == "stdout" {
-		buf = jl.stdoutBuf
-	} else {
-		buf = jl.stderrBuf
 	}
 
 	// Encode and write the entry
@@ -102,32 +88,21 @@ func (jl *JSONLLogger) WriteLog(stream, message string) error {
 		return fmt.Errorf("failed to marshal log entry: %w", err)
 	}
 
-	if _, err := buf.Write(append(data, '\n')); err != nil {
+	if _, err := jl.logBuf.Write(append(data, '\n')); err != nil {
 		return fmt.Errorf("failed to write log entry: %w", err)
 	}
 
 	// Flush immediately for real-time logging
-	return buf.Flush()
+	return jl.logBuf.Flush()
 }
 
 // ReadLogs reads logs according to the filter
 func (jl *JSONLLogger) ReadLogs(filter LogFilter) ([]*LogEntry, error) {
-	var entries []*LogEntry
-
-	// Read stdout entries
-	if filter.Stream == "all" || filter.Stream == "stdout" {
-		stdoutPath := filepath.Join(jl.logDir, fmt.Sprintf("%s.stdout.jsonl", jl.processID))
-		if entriesFromStream, err := jl.readLogStream(stdoutPath, filter); err == nil {
-			entries = append(entries, entriesFromStream...)
-		}
-	}
-
-	// Read stderr entries
-	if filter.Stream == "all" || filter.Stream == "stderr" {
-		stderrPath := filepath.Join(jl.logDir, fmt.Sprintf("%s.stderr.jsonl", jl.processID))
-		if entriesFromStream, err := jl.readLogStream(stderrPath, filter); err == nil {
-			entries = append(entries, entriesFromStream...)
-		}
+	// Read combined log file
+	logPath := filepath.Join(jl.logDir, fmt.Sprintf("%s.logs.jsonl", jl.procfileName))
+	entries, err := jl.readLogStream(logPath, filter)
+	if err != nil {
+		return nil, err
 	}
 
 	// Sort by timestamp
@@ -143,7 +118,7 @@ func (jl *JSONLLogger) ReadLogs(filter LogFilter) ([]*LogEntry, error) {
 
 // FollowLogs returns a channel for real-time log streaming
 func (jl *JSONLLogger) FollowLogs(filter LogFilter) (<-chan *LogEntry, error) {
-	ch := make(chan *LogEntry, 100)
+	ch := make(chan *LogEntry, 1000) // 增加缓冲区到1000
 
 	go func() {
 		defer close(ch)
@@ -156,42 +131,62 @@ func (jl *JSONLLogger) FollowLogs(filter LogFilter) (<-chan *LogEntry, error) {
 
 		// Send existing entries
 		for _, entry := range entries {
-			ch <- entry
+			select {
+			case ch <- entry:
+			default:
+				// 如果通道满了，跳过旧条目
+				continue
+			}
 		}
 
 		// Get the current position for following new logs
-		var lastPos map[string]int64
-		if filter.Stream == "all" || filter.Stream == "stdout" {
-			stdoutPath := filepath.Join(jl.logDir, fmt.Sprintf("%s.stdout.jsonl", jl.processID))
-			if pos, err := jl.getFileSize(stdoutPath); err == nil {
-				if lastPos == nil {
-					lastPos = make(map[string]int64)
-				}
-				lastPos["stdout"] = pos
-			}
-		}
-		if filter.Stream == "all" || filter.Stream == "stderr" {
-			stderrPath := filepath.Join(jl.logDir, fmt.Sprintf("%s.stderr.jsonl", jl.processID))
-			if pos, err := jl.getFileSize(stderrPath); err == nil {
-				if lastPos == nil {
-					lastPos = make(map[string]int64)
-				}
-				lastPos["stderr"] = pos
-			}
+		logPath := filepath.Join(jl.logDir, fmt.Sprintf("%s.logs.jsonl", jl.procfileName))
+		lastPos, err := jl.getFileSize(logPath)
+		if err != nil {
+			lastPos = 0
 		}
 
-		// Poll for new entries
-		ticker := time.NewTicker(500 * time.Millisecond)
+		// Poll for new entries with timeout and context
+		ticker := time.NewTicker(200 * time.Millisecond) // 更频繁的轮询
 		defer ticker.Stop()
+		
+		timeout := time.NewTimer(30 * time.Minute) // 30分钟超时
+		defer timeout.Stop()
 
 		for {
 			select {
 			case <-ticker.C:
-				// Check for new entries in both streams
-				newEntries := jl.getNewEntries(lastPos, filter)
-				for _, entry := range newEntries {
-					ch <- entry
+				// 检查logger是否已关闭
+				jl.mu.Lock()
+				if jl.closed {
+					jl.mu.Unlock()
+					return
 				}
+				jl.mu.Unlock()
+				
+				// Check for new entries in the log file
+				newEntries, newPos, err := jl.readNewEntriesFromStream(logPath, lastPos)
+				if err == nil {
+					lastPos = newPos
+				}
+				for _, entry := range newEntries {
+					select {
+					case ch <- entry:
+					default:
+						// 如果通道满了，丢弃最旧的条目并发送新的
+						select {
+						case <-ch:
+						default:
+						}
+						select {
+						case ch <- entry:
+						default:
+						}
+					}
+				}
+			case <-timeout.C:
+				// 超时退出，防止goroutine泄漏
+				return
 			}
 		}
 	}()
@@ -212,25 +207,52 @@ func (jl *JSONLLogger) Close() error {
 
 	var errs []error
 
-	// Flush buffers
-	if err := jl.stdoutBuf.Flush(); err != nil {
-		errs = append(errs, fmt.Errorf("failed to flush stdout buffer: %w", err))
-	}
-	if err := jl.stderrBuf.Flush(); err != nil {
-		errs = append(errs, fmt.Errorf("failed to flush stderr buffer: %w", err))
+	// Flush buffer
+	if err := jl.logBuf.Flush(); err != nil {
+		errs = append(errs, fmt.Errorf("failed to flush log buffer: %w", err))
 	}
 
-	// Close files
-	if err := jl.stdoutFile.Close(); err != nil {
-		errs = append(errs, fmt.Errorf("failed to close stdout file: %w", err))
-	}
-	if err := jl.stderrFile.Close(); err != nil {
-		errs = append(errs, fmt.Errorf("failed to close stderr file: %w", err))
+	// Close file
+	if err := jl.logFile.Close(); err != nil {
+		errs = append(errs, fmt.Errorf("failed to close log file: %w", err))
 	}
 
 	if len(errs) > 0 {
 		return fmt.Errorf("multiple errors occurred: %v", errs)
 	}
+
+	return nil
+}
+
+// ClearLogs clears all log entries from the log file
+func (jl *JSONLLogger) ClearLogs() error {
+	jl.mu.Lock()
+	defer jl.mu.Unlock()
+
+	if jl.closed {
+		return fmt.Errorf("logger is closed")
+	}
+
+	// Flush current buffer first
+	if err := jl.logBuf.Flush(); err != nil {
+		return fmt.Errorf("failed to flush buffer before clearing: %w", err)
+	}
+
+	// Close current file
+	if err := jl.logFile.Close(); err != nil {
+		return fmt.Errorf("failed to close log file: %w", err)
+	}
+
+	// Truncate the log file (clear contents)
+	logPath := filepath.Join(jl.logDir, fmt.Sprintf("%s.logs.jsonl", jl.procfileName))
+	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0644)
+	if err != nil {
+		return fmt.Errorf("failed to truncate log file: %w", err)
+	}
+
+	// Update the logger with new file handle
+	jl.logFile = logFile
+	jl.logBuf = bufio.NewWriter(logFile)
 
 	return nil
 }
@@ -285,32 +307,26 @@ func (jl *JSONLLogger) getFileSize(filePath string) (int64, error) {
 	return info.Size(), nil
 }
 
-// getNewEntries reads new entries from log files since the last position
-func (jl *JSONLLogger) getNewEntries(lastPos map[string]int64, filter LogFilter) []*LogEntry {
-	var newEntries []*LogEntry
-
-	// Check stdout
-	if filter.Stream == "all" || filter.Stream == "stdout" {
-		stdoutPath := filepath.Join(jl.logDir, fmt.Sprintf("%s.stdout.jsonl", jl.processID))
-		if entries, newPos, err := jl.readNewEntriesFromStream(stdoutPath, lastPos["stdout"]); err == nil {
-			newEntries = append(newEntries, entries...)
-			lastPos["stdout"] = newPos
-		}
+// getNewEntries reads new entries from log file since the last position (deprecated - replaced by direct readNewEntriesFromStream call)
+func (jl *JSONLLogger) getNewEntries(lastPos int64, filter LogFilter) ([]*LogEntry, int64, error) {
+	logPath := filepath.Join(jl.logDir, fmt.Sprintf("%s.logs.jsonl", jl.procfileName))
+	entries, newPos, err := jl.readNewEntriesFromStream(logPath, lastPos)
+	if err != nil {
+		return nil, lastPos, err
 	}
 
-	// Check stderr
-	if filter.Stream == "all" || filter.Stream == "stderr" {
-		stderrPath := filepath.Join(jl.logDir, fmt.Sprintf("%s.stderr.jsonl", jl.processID))
-		if entries, newPos, err := jl.readNewEntriesFromStream(stderrPath, lastPos["stderr"]); err == nil {
-			newEntries = append(newEntries, entries...)
-			lastPos["stderr"] = newPos
+	// Filter by stream if specified
+	var filteredEntries []*LogEntry
+	for _, entry := range entries {
+		if filter.Stream == "all" || entry.Stream == filter.Stream {
+			filteredEntries = append(filteredEntries, entry)
 		}
 	}
 
 	// Sort by timestamp
-	jl.sortEntries(newEntries)
+	jl.sortEntries(filteredEntries)
 
-	return newEntries
+	return filteredEntries, newPos, nil
 }
 
 // readNewEntriesFromStream reads new entries from a stream file since the last position
@@ -359,9 +375,10 @@ func (jl *JSONLLogger) sortEntries(entries []*LogEntry) {
 
 // logWriter is an io.Writer that captures output and writes it as JSONL
 type logWriter struct {
-	logger *JSONLLogger
-	stream string
-	buf    []byte
+	logger  *JSONLLogger
+	stream  string
+	process *Process // Reference to the process for dynamic info
+	buf     []byte
 }
 
 // Write implements io.Writer interface
@@ -373,17 +390,23 @@ func (lw *logWriter) Write(p []byte) (int, error) {
 	start := 0
 	for i, b := range lw.buf {
 		if b == '\n' {
-			if i > start {
-				line := string(lw.buf[start:i])
-				if err := lw.logger.WriteLog(lw.stream, line); err != nil {
-					return i + 1, err
+			line := string(lw.buf[start:i])
+			if line != "" {
+				// Get current process information dynamically
+				lw.process.mu.RLock()
+				taskName := lw.process.Name
+				pid := lw.process.PID
+				lw.process.mu.RUnlock()
+				
+				if err := lw.logger.WriteLog(taskName, pid, lw.stream, line); err != nil {
+					return 0, err
 				}
 			}
 			start = i + 1
 		}
 	}
 
-	// Keep incomplete line in buffer
+	// Keep remaining incomplete line in buffer
 	if start < len(lw.buf) {
 		copy(lw.buf, lw.buf[start:])
 		lw.buf = lw.buf[:len(lw.buf)-start]

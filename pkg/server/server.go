@@ -70,15 +70,14 @@ func (s *Server) setupRoutes() {
 	api := s.engine.Group("/api/v1")
 	api.Use(auth.AuthMiddleware(s.config.AdminToken))
 	{
+		// 进程管理 API
 		api.GET("/processes", s.handleGetProcesses)
 		api.GET("/processes/:id", s.handleGetProcess)
 		api.POST("/processes/:id/start", s.handleStartProcess)
 		api.POST("/processes/:id/stop", s.handleStopProcess)
 		api.POST("/processes/:id/restart", s.handleRestartProcess)
 		api.GET("/processes/:id/logs", s.handleGetLogs)
-		
-		// 用户信息路由
-		api.GET("/auth/me", authHandler.Me)
+		api.DELETE("/processes/:id/logs", s.handleClearLogs)
 		api.POST("/auth/logout", authHandler.Logout)
 		
 		// 用户管理路由（仅管理员可访问）
@@ -91,6 +90,7 @@ func (s *Server) setupRoutes() {
 			admin.PUT("/users/:id", authHandler.UpdateUser)
 			admin.DELETE("/users/:id", authHandler.DeleteUser)
 		}
+		
 		
 		// 用户密码修改（用户可修改自己的密码）
 		api.POST("/users/:id/password", authHandler.ChangePassword)
@@ -269,7 +269,7 @@ func (s *Server) handleGetLogs(c *gin.Context) {
 	// 解析查询参数
 	var filter process.LogFilter
 	filter.Stream = c.DefaultQuery("stream", "all")
-	filter.ProcessID = processID
+	filter.TaskName = processID
 	
 	// 解析 limit
 	if limitStr := c.Query("limit"); limitStr != "" {
@@ -343,6 +343,34 @@ func (s *Server) handleGetLogs(c *gin.Context) {
 		"process":    processID,
 		"logs":        logContent,
 		"log_entries": entries,
+	})
+}
+
+// handleClearLogs 清空所有日志（整个Procfile的日志）
+func (s *Server) handleClearLogs(c *gin.Context) {
+	processID := c.Param("id")
+	
+	if s.config.ProcessManager == nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Process manager not initialized"})
+		return
+	}
+	
+	// 验证进程存在（但清空的是整个Procfile的日志）
+	_, err := s.config.ProcessManager.GetProcess(processID)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Process not found"})
+		return
+	}
+	
+	// 清空整个Procfile的日志
+	if err := s.config.ProcessManager.ClearAllLogs(); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("Failed to clear logs: %v", err)})
+		return
+	}
+	
+	c.JSON(http.StatusOK, gin.H{
+		"message": "All logs cleared successfully",
+		"note": "Cleared logs for entire Procfile",
 	})
 }
 
