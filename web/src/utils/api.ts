@@ -242,6 +242,22 @@ class ApiClient {
     const response = await this.client.post<{ message: string; filePath: string }>('/env', { content });
     return response.data;
   }
+
+  // Terminal session management
+  async getTerminalSessions(): Promise<{ sessions: any[]; count: number }> {
+    const response = await this.client.get<{ sessions: any[]; count: number }>('/terminal/sessions');
+    return response.data;
+  }
+
+  async createNewTerminal(rows: number = 24, cols: number = 80): Promise<{ session_id: string; session_key: string; info: any }> {
+    const response = await this.client.post<{ session_id: string; session_key: string; info: any }>('/terminal/sessions/new', { rows, cols });
+    return response.data;
+  }
+
+  async closeTerminalSession(sessionId: string): Promise<{ message: string }> {
+    const response = await this.client.delete<{ message: string }>(`/terminal/sessions/${sessionId}`);
+    return response.data;
+  }
 }
 
 export const api = new ApiClient();

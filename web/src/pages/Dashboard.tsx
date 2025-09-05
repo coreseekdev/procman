@@ -4,6 +4,7 @@ import { useApp } from '@/contexts/AppContext';
 import Sidebar from '../components/Layout/Sidebar';
 import ProcessPanel from '../components/Process/ProcessPanel';
 import LogPanel from '../components/Logs/LogPanel';
+import TerminalPanel from '../components/Terminal/TerminalPanel';
 import '../styles/Dashboard.css';
 
 interface DashboardProps {
@@ -17,6 +18,8 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
   const [processes, setProcesses] = useState<Process[]>([]);
   const [selectedProcess, setSelectedProcess] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [currentView, setCurrentView] = useState<string>('dashboard');
+  const [terminalData, setTerminalData] = useState<{ sessionKey: string; title: string } | null>(null);
 
   useEffect(() => {
     fetchProcesses();
@@ -88,21 +91,55 @@ const Dashboard: React.FC<DashboardProps> = ({ user, onLogout }) => {
     }
   };
 
+  const handleViewChange = (view: string, data?: any) => {
+    setCurrentView(view);
+    if (view === 'terminal' && data) {
+      setTerminalData(data);
+    } else {
+      setTerminalData(null);
+    }
+  };
+
+  const renderContent = () => {
+    switch (currentView) {
+      case 'terminal':
+        return terminalData ? (
+          <TerminalPanel
+            sessionKey={terminalData.sessionKey}
+            title={terminalData.title}
+            onClose={() => handleViewChange('dashboard')}
+          />
+        ) : null;
+      case 'dashboard':
+      default:
+        return (
+          <>
+            <ProcessPanel 
+              processes={processes}
+              loading={loading}
+              onProcessAction={handleProcessAction}
+              onProcessSelect={setSelectedProcess}
+              selectedProcess={selectedProcess}
+            />
+            <LogPanel 
+              processId={selectedProcess}
+            />
+          </>
+        );
+    }
+  };
+
   return (
     <div className="dashboard">
-      <Sidebar user={user} onLogout={onLogout} />
+      <Sidebar 
+        user={user} 
+        onLogout={onLogout}
+        onViewChange={handleViewChange}
+        currentView={currentView}
+      />
       <div className="dashboard-content">
         <div className="dashboard-main">
-          <ProcessPanel 
-            processes={processes}
-            loading={loading}
-            onProcessAction={handleProcessAction}
-            onProcessSelect={setSelectedProcess}
-            selectedProcess={selectedProcess}
-          />
-          <LogPanel 
-            processId={selectedProcess}
-          />
+          {renderContent()}
         </div>
       </div>
     </div>

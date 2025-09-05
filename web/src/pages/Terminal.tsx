@@ -1,185 +1,303 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { Card, Button, Input, Form, Select, Row, Col, message, Tabs } from 'antd';
-import { PlusOutlined, DeleteOutlined } from '@ant-design/icons';
-import { useApp } from '@/contexts/AppContext';
-import { TerminalSession } from '@/types';
-import TerminalComponent from '@/components/Terminal/Terminal';
+import React, { useEffect, useRef, useState } from 'react';
+import { useParams, useNavigate } from 'react-router-dom';
+import { Button, message } from 'antd';
+import Sidebar from '../components/Layout/Sidebar';
+import '../styles/Terminal.css';
 
-const { Option } = Select;
-const { TextArea } = Input;
+interface TerminalPageProps {
+  user: any;
+  onLogout: () => void;
+}
 
-const Terminal: React.FC = () => {
-  const { state, refreshTerminals } = useApp();
-  const [form] = Form.useForm();
-  const [loading, setLoading] = useState(false);
-  const [activeTerminal, setActiveTerminal] = useState<string>('');
-  const terminalRef = useRef<{ [key: string]: any }>({});
+const Terminal: React.FC<TerminalPageProps> = ({ user, onLogout }) => {
+  const { sessionKey } = useParams<{ sessionKey: string }>();
+  const navigate = useNavigate();
+  const terminalRef = useRef<HTMLDivElement>(null);
+  const [terminal, setTerminal] = useState<any>(null);
+  const [fitAddon, setFitAddon] = useState<any>(null);
+  const [ws, setWs] = useState<WebSocket | null>(null);
+  const [isConnected, setIsConnected] = useState(false);
+  const [terminalTitle, setTerminalTitle] = useState('Terminal');
 
+  // Initialize terminal
   useEffect(() => {
-    refreshTerminals();
-  }, []);
+    if (!terminalRef.current || !sessionKey) return;
 
-  const handleCreateTerminal = async (values: any) => {
-    setLoading(true);
-    try {
-      const { api } = await import('@/utils/api');
-      const response = await api.createTerminal({
-        process_id: values.processId,
-        command: values.command,
-        env: values.env?.split('\n').filter(Boolean) || [],
-        rows: 24,
-        cols: 80,
-        working_dir: values.workingDir || '.',
-      });
-      
-      message.success('Terminal session created');
-      form.resetFields();
-      await refreshTerminals();
-      setActiveTerminal(response.session_id);
-    } catch (error) {
-      message.error('Failed to create terminal session');
-    } finally {
-      setLoading(false);
-    }
-  };
+    const initializeTerminal = async () => {
+      try {
+        const { Terminal } = await import('@xterm/xterm');
+        const { FitAddon } = await import('@xterm/addon-fit');
+        
+        const term = new Terminal({
+          cursorBlink: true,
+          fontSize: 14,
+          fontFamily: '"DejaVu Sans Mono", "Everson Mono", FreeMono, "Menlo", "Terminal", monospace',
+          theme: {
+            background: '#1a1a1a',
+            foreground: '#00ff00',
+            cursor: '#00ff00'
+          },
+          rows: 24,
+          cols: 80,
+          allowTransparency: false,
+          convertEol: true,
+          scrollback: 1000,
+        });
 
-  const handleCloseTerminal = async (sessionId: string) => {
+        const fit = new FitAddon();
+        term.loadAddon(fit);
+        
+        if (terminalRef.current) {
+          term.open(terminalRef.current);
+          fit.fit();
+        }
+        
+        setTerminal(term);
+        setFitAddon(fit);
+
+        const handleResize = () => {
+          if (fit) {
+            fit.fit();
+          }
+        };
+        
+        window.addEventListener('resize', handleResize);
+        
+        return () => {
+          term.dispose();
+          window.removeEventListener('resize', handleResize);
+        };
+      } catch (error) {
+        console.error('Failed to initialize terminal:', error);
+        message.error('Failed to initialize terminal');
+      }
+    };
+
+    initializeTerminal();
+  }, [sessionKey]);
+
+  // Connect to WebSocket
+  useEffect(() => {
+    if (!terminal || !sessionKey) return;
+
+    const connectWebSocket = () => {
+      try {
+        const token = localStorage.getItem('procman_token') || localStorage.getItem('auth_token');
+        if (!token) {
+          message.error('No authentication token found');
+          return;
+        }
+
+        const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+        const host = window.location.hostname;
+        const port = window.location.port || (window.location.protocol === 'https:' ? '443' : '80');
+        
+        let wsUrl = `${protocol}//${host}`;
+        if (port !== '80' && port !== '443') {
+          wsUrl += `:${port}`;
+        }
+        wsUrl += `/terminal/ws`;
+        
+        const params = new URLSearchParams();
+        params.set('rows', terminal.rows.toString());
+        params.set('cols', terminal.cols.toString());
+        params.set('command', 'bash');
+        params.set('session_key', sessionKey);
+        
+        const fullUrl = `${wsUrl}?${params.toString()}`;
+        const websocket = new WebSocket(fullUrl, ['token', token]);
+        
+        websocket.onopen = () => {
+          setIsConnected(true);
+          terminal.focus();
+        };
+        
+        websocket.onmessage = (event) => {
+          handleMessage(event.data);
+        };
+        
+        websocket.onclose = () => {
+          setIsConnected(false);
+        };
+        
+        websocket.onerror = (error) => {
+          console.error('WebSocket error:', error);
+          message.error('Terminal connection failed');
+        };
+        
+        setWs(websocket);
+        
+        return () => {
+          websocket.close();
+        };
+      } catch (error) {
+        console.error('Failed to connect WebSocket:', error);
+        message.error('Failed to connect to terminal');
+      }
+    };
+
+    connectWebSocket();
+  }, [terminal, sessionKey]);
+
+  const handleMessage = (data: string) => {
     try {
-      const { api } = await import('@/utils/api');
-      await api.closeTerminal(sessionId);
-      message.success('Terminal closed');
-      await refreshTerminals();
-      if (activeTerminal === sessionId) {
-        setActiveTerminal('');
+      if (data.length > 0) {
+        const messageType = data[0];
+        const messageData = data.substring(1);
+        
+        switch (messageType) {
+          case '1': // Output
+            try {
+              const binaryData = atob(messageData);
+              const bytes = new Uint8Array(binaryData.length);
+              for (let i = 0; i < binaryData.length; i++) {
+                bytes[i] = binaryData.charCodeAt(i);
+              }
+              const decoder = new TextDecoder('utf-8', { fatal: false });
+              const decodedText = decoder.decode(bytes);
+              terminal.write(decodedText);
+            } catch (decodeError) {
+              console.error('UTF-8 decode error:', decodeError);
+              try {
+                const decodedData = atob(messageData);
+                terminal.write(decodedData);
+              } catch (fallbackError) {
+                console.error('Fallback decode error:', fallbackError);
+                terminal.write(`\r\n[Decode Error]\r\n`);
+              }
+            }
+            break;
+          case '2': // Pong
+            break;
+          case '3': // Window title
+            break;
+          default:
+            console.log('Unknown message type:', messageType, messageData);
+        }
       }
     } catch (error) {
-      message.error('Failed to close terminal');
+      console.error('Error handling message:', error);
+      terminal.write(`\r\nError: ${error}\r\n`);
     }
   };
 
-  const terminalItems = state.terminalSessions.map(session => ({
-    key: session.id,
-    label: (
-      <span>
-        {session.process_id}
-        <Button
-          type="text"
-          size="small"
-          icon={<DeleteOutlined />}
-          onClick={(e) => {
-            e.stopPropagation();
-            handleCloseTerminal(session.id);
-          }}
-          style={{ marginLeft: 8 }}
-        />
-      </span>
-    ),
-    children: (
-      <TerminalComponent
-        sessionId={session.id}
-        processId={session.process_id}
-        ref={(ref) => {
-          if (ref) {
-            terminalRef.current[session.id] = ref;
-          }
-        }}
-      />
-    ),
-  }));
+  // Handle terminal input
+  useEffect(() => {
+    if (!terminal || !ws) return;
+
+    const handleData = (data: string) => {
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        try {
+          const encoder = new TextEncoder();
+          const encodedData = encoder.encode(data);
+          const binaryString = String.fromCharCode.apply(null, Array.from(encodedData));
+          const message = '1' + btoa(binaryString);
+          ws.send(message);
+        } catch (encodeError) {
+          console.error('UTF-8 encode error:', encodeError);
+          const message = '1' + btoa(data);
+          ws.send(message);
+        }
+      }
+    };
+
+    const handleResize = (size: { rows: number; cols: number }) => {
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        const resizeData = JSON.stringify({ rows: size.rows, cols: size.cols });
+        const message = '3' + btoa(resizeData);
+        ws.send(message);
+      }
+    };
+
+    terminal.onData(handleData);
+    terminal.onResize(handleResize);
+  }, [terminal, ws]);
+
+  const sendHotkey = (key: string) => {
+    if (!terminal || !ws || ws.readyState !== WebSocket.OPEN) return;
+    
+    let keyCode = '';
+    switch (key) {
+      case 'esc':
+        keyCode = '\x1b';
+        break;
+      case 'ctrl+c':
+        keyCode = '\x03';
+        break;
+      case 'ctrl+d':
+        keyCode = '\x04';
+        break;
+      case 'ctrl+z':
+        keyCode = '\x1a';
+        break;
+      case 'tab':
+        keyCode = '\t';
+        break;
+      case 'enter':
+        keyCode = '\r';
+        break;
+      default:
+        return;
+    }
+    
+    try {
+      const encoder = new TextEncoder();
+      const encodedData = encoder.encode(keyCode);
+      const binaryString = String.fromCharCode.apply(null, Array.from(encodedData));
+      const message = '1' + btoa(binaryString);
+      ws.send(message);
+    } catch (error) {
+      console.error('Failed to send hotkey:', error);
+    }
+  };
+
+  const handleViewChange = (view: string, data?: any) => {
+    if (view === 'dashboard') {
+      navigate('/dashboard');
+    } else if (view === 'terminal' && data?.sessionKey) {
+      navigate(`/terminal/${data.sessionKey}`);
+    }
+  };
+
+  if (!sessionKey) {
+    return <div className="terminal-error">No session key provided</div>;
+  }
 
   return (
-    <div>
-      <Row gutter={[16, 16]}>
-        <Col xs={24} lg={8}>
-          <Card title="Create New Terminal" size="small">
-            <Form
-              form={form}
-              layout="vertical"
-              onFinish={handleCreateTerminal}
-              initialValues={{
-                command: '/bin/bash',
-                rows: 24,
-                cols: 80,
-              }}
-            >
-              <Form.Item
-                name="processId"
-                label="Process"
-                rules={[{ required: true, message: 'Please select a process' }]}
-              >
-                <Select placeholder="Select a process">
-                  {state.processes.map(process => (
-                    <Option key={process.id} value={process.id}>
-                      {process.name} ({process.state})
-                    </Option>
-                  ))}
-                </Select>
-              </Form.Item>
-
-              <Form.Item
-                name="command"
-                label="Command"
-                rules={[{ required: true, message: 'Please enter a command' }]}
-              >
-                <Input placeholder="e.g., /bin/bash" />
-              </Form.Item>
-
-              <Form.Item
-                name="workingDir"
-                label="Working Directory"
-              >
-                <Input placeholder="e.g., /app" />
-              </Form.Item>
-
-              <Form.Item
-                name="env"
-                label="Environment Variables (one per line)"
-              >
-                <TextArea
-                  rows={4}
-                  placeholder="NODE_ENV=production&#10;PORT=3000"
-                />
-              </Form.Item>
-
-              <Form.Item>
-                <Button
-                  type="primary"
-                  htmlType="submit"
-                  loading={loading}
-                  icon={<PlusOutlined />}
-                  block
-                >
-                  Create Terminal
-                </Button>
-              </Form.Item>
-            </Form>
-          </Card>
-        </Col>
-
-        <Col xs={24} lg={16}>
-          <Card title="Terminal Sessions">
-            {terminalItems.length > 0 ? (
-              <Tabs
-                activeKey={activeTerminal}
-                onChange={setActiveTerminal}
-                items={terminalItems}
-                type="editable-card"
-                onEdit={(targetKey, action) => {
-                  if (action === 'remove') {
-                    handleCloseTerminal(targetKey as string);
-                  }
-                }}
-              />
-            ) : (
-              <div className="empty-state">
-                <div className="empty-state-icon">💻</div>
-                <div className="empty-state-text">No active terminal sessions</div>
-                <p>Create a new terminal to get started</p>
+    <div className="terminal-page">
+      <Sidebar 
+        user={user} 
+        onLogout={onLogout}
+        onViewChange={handleViewChange}
+        currentView="terminal"
+      />
+      <div className="terminal-content">
+        <div className="terminal-left-panel">
+          {/* Reserved for future use - currently hidden */}
+        </div>
+        <div className="terminal-main">
+          <div className="terminal-toolbar">
+            <div className="terminal-info">
+              <div className="connection-status">
+                <div className={`status-indicator ${isConnected ? 'connected' : 'disconnected'}`}></div>
+                <span>{isConnected ? 'Connected' : 'Disconnected'}</span>
               </div>
-            )}
-          </Card>
-        </Col>
-      </Row>
+              <div className="terminal-title">{terminalTitle} ({sessionKey})</div>
+            </div>
+            <div className="terminal-hotkeys">
+              <Button size="small" onClick={() => sendHotkey('esc')}>Esc</Button>
+              <Button size="small" onClick={() => sendHotkey('ctrl+c')}>Ctrl+C</Button>
+              <Button size="small" onClick={() => sendHotkey('ctrl+d')}>Ctrl+D</Button>
+              <Button size="small" onClick={() => sendHotkey('ctrl+z')}>Ctrl+Z</Button>
+              <Button size="small" onClick={() => sendHotkey('tab')}>Tab</Button>
+              <Button size="small" onClick={() => sendHotkey('enter')}>Enter</Button>
+            </div>
+          </div>
+          <div className="terminal-container">
+            <div ref={terminalRef} className="terminal-instance" />
+          </div>
+        </div>
+      </div>
     </div>
   );
 };

@@ -1,12 +1,69 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
+import { message } from 'antd';
 import '../../styles/Sidebar.css';
+
+interface TerminalSession {
+  id: string;
+  session_key: string;
+  title: string;
+  is_active: boolean;
+}
 
 interface SidebarProps {
   user: any;
   onLogout: () => void;
+  onViewChange: (view: string, data?: any) => void;
+  currentView: string;
 }
 
-const Sidebar: React.FC<SidebarProps> = ({ user, onLogout }) => {
+const Sidebar: React.FC<SidebarProps> = ({ user, onLogout, onViewChange, currentView }) => {
+  const [terminalSessions, setTerminalSessions] = useState<TerminalSession[]>([]);
+
+  // Load terminal sessions
+  useEffect(() => {
+    const loadTerminalSessions = async () => {
+      try {
+        const { api } = await import('../../utils/api');
+        const response = await api.getTerminalSessions();
+        setTerminalSessions(response.sessions.filter(session => session.is_active));
+      } catch (error) {
+        console.error('Failed to load terminal sessions:', error);
+      }
+    };
+
+    loadTerminalSessions();
+    // Refresh sessions every 5 seconds
+    const interval = setInterval(loadTerminalSessions, 5000);
+    return () => clearInterval(interval);
+  }, []);
+
+  const handleCreateNewTerminal = async () => {
+    try {
+      const { api } = await import('../../utils/api');
+      const response = await api.createNewTerminal();
+      
+      // Add to sessions list
+      const newSession: TerminalSession = {
+        id: response.session_id,
+        session_key: response.session_key,
+        title: response.info.title || 'Terminal',
+        is_active: true
+      };
+      setTerminalSessions(prev => [...prev, newSession]);
+      
+      // Navigate to terminal URL
+      window.location.href = `/terminal/${response.session_key}`;
+      message.success('New terminal created');
+    } catch (error) {
+      console.error('Failed to create terminal:', error);
+      message.error('Failed to create new terminal');
+    }
+  };
+
+  const handleTerminalClick = (session: TerminalSession) => {
+    window.location.href = `/terminal/${session.session_key}`;
+  };
+
   return (
     <nav className="sidebar">
       <header className="sidebar-header">
@@ -16,21 +73,39 @@ const Sidebar: React.FC<SidebarProps> = ({ user, onLogout }) => {
       </header>
       
       <div className="sidebar-nav">
-        <button className="nav-button active" title="Dashboard">
+        <button 
+          className={`nav-button ${currentView === 'dashboard' ? 'active' : ''}`} 
+          title="Dashboard"
+          onClick={() => onViewChange('dashboard')}
+        >
           <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
             <path d="M3 13h8V3H3v10zm0 8h8v-6H3v6zm10 0h8V11h-8v10zm0-18v6h8V3h-8z"/>
           </svg>
         </button>
         
-        <button className="nav-button" title="Processes">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
-            <path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/>
-          </svg>
-        </button>
+        {/* Dynamic terminal session buttons */}
+        {terminalSessions.map((session) => (
+          <button 
+            key={session.id}
+            className={`nav-button ${currentView === 'terminal' ? 'active' : ''}`}
+            title={session.title}
+            onClick={() => handleTerminalClick(session)}
+          >
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
+              <path d="M20 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zM4 18V8h16v10H4z"/>
+              <path d="M6 10h2v2H6zm0 4h8v2H6z"/>
+            </svg>
+          </button>
+        ))}
         
-        <button className="nav-button" title="Logs">
+        {/* New Terminal button (replaces the + button) */}
+        <button 
+          className="nav-button" 
+          title="New Terminal"
+          onClick={handleCreateNewTerminal}
+        >
           <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
-            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6z"/>
+            <path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/>
           </svg>
         </button>
       </div>

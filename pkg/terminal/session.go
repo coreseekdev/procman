@@ -288,10 +288,22 @@ func (ts *TerminalSession) GetInfo() map[string]interface{} {
 	ts.mu.RLock()
 	defer ts.mu.RUnlock()
 
+	// Generate a title based on command or use a default
+	title := "Terminal"
+	if ts.Command != "" {
+		if len(ts.Command) > 20 {
+			title = ts.Command[:20] + "..."
+		} else {
+			title = ts.Command
+		}
+	}
+
 	return map[string]interface{}{
 		"id":            ts.ID,
+		"session_key":   ts.SessionKey,
 		"process_id":    ts.ProcessID,
 		"command":       ts.Command,
+		"title":         title,
 		"working_dir":   ts.WorkingDir,
 		"rows":          ts.Rows,
 		"cols":          ts.Cols,

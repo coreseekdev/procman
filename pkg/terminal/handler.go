@@ -1,6 +1,8 @@
 package terminal
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"net/http"
 
 	"github.com/coreseekdev/procman/pkg/websocket"
@@ -26,6 +28,7 @@ func (h *HTTPHandler) SetupRoutes(router *gin.RouterGroup) {
 	term := router.Group("/terminal")
 	{
 		term.POST("/sessions", h.createSession)
+		term.POST("/sessions/new", h.createNewTerminal)
 		term.GET("/sessions", h.listSessions)
 		term.GET("/sessions/:id", h.getSession)
 		term.DELETE("/sessions/:id", h.closeSession)
@@ -77,6 +80,56 @@ func (h *HTTPHandler) createSession(c *gin.Context) {
 		"session_id": session.ID,
 		"info":       session.GetInfo(),
 	})
+}
+
+// createNewTerminal 创建新的终端会话（带随机session_key）
+func (h *HTTPHandler) createNewTerminal(c *gin.Context) {
+	var req struct {
+		Rows int `json:"rows"`
+		Cols int `json:"cols"`
+	}
+
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	// 设置默认值
+	if req.Rows == 0 {
+		req.Rows = 24
+	}
+	if req.Cols == 0 {
+		req.Cols = 80
+	}
+
+	// 生成随机session_key
+	sessionKey := generateRandomSessionKey()
+
+	session, err := h.terminalMgr.CreateSessionWithKey(
+		"terminal", // processID
+		"bash",     // command
+		[]string{}, // env
+		req.Rows,
+		req.Cols,
+		sessionKey,
+	)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusCreated, gin.H{
+		"session_id":  session.ID,
+		"session_key": sessionKey,
+		"info":        session.GetInfo(),
+	})
+}
+
+// generateRandomSessionKey 生成随机session key
+func generateRandomSessionKey() string {
+	bytes := make([]byte, 16)
+	rand.Read(bytes)
+	return hex.EncodeToString(bytes)
 }
 
 // listSessions 列出所有会话
