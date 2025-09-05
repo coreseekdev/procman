@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { message } from 'antd';
+import { useLocation } from 'react-router-dom';
 import '../../styles/Sidebar.css';
 
 interface TerminalSession {
@@ -18,6 +19,12 @@ interface SidebarProps {
 
 const Sidebar: React.FC<SidebarProps> = ({ user, onLogout, onViewChange, currentView }) => {
   const [terminalSessions, setTerminalSessions] = useState<TerminalSession[]>([]);
+  const location = useLocation();
+  
+  // Extract session key from URL path like /terminal/abc123
+  const currentSessionKey = location.pathname.startsWith('/terminal/') 
+    ? location.pathname.split('/terminal/')[1] 
+    : null;
 
   // Load terminal sessions
   useEffect(() => {
@@ -87,7 +94,7 @@ const Sidebar: React.FC<SidebarProps> = ({ user, onLogout, onViewChange, current
         {terminalSessions.map((session) => (
           <button 
             key={session.id}
-            className={`nav-button ${currentView === 'terminal' ? 'active' : ''}`}
+            className={`nav-button ${currentSessionKey === session.session_key ? 'active' : ''}`}
             title={session.title}
             onClick={() => handleTerminalClick(session)}
           >
